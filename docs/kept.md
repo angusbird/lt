@@ -1,0 +1,140 @@
+# What is kept, and where
+
+Part of [linear-time](../README.md)'s documentation.
+
+
+**Nothing that `lt` runs, sends, or shows as what a tracker said is kept where a repository
+can put it.** The project holds only the record; the rest is yours, in your own directories,
+one per checkout, named by the project's real root (`<name>-<hash>`, the hash of its real path: two
+clones are two, a root reached through a link is the same one).
+
+In the project, under `[data] dir` (`.linear-time/` by default, beside `linear-time.toml`):
+
+| Path | What | Commit it? |
+| --- | --- | --- |
+| `runs/runs-<machine>-<YYYY-MM>.jsonl` | the record of runs, one JSON line per run | yes, to share history between machines and clones |
+| `runs/machines.json` | what each machine name stands for | yes |
+| `runs/archive/` | months kept whole under `over = "archive"` | no |
+
+**The record is whatever the repository holds, and is meant to be.** A record you cloned holds runs
+made on other machines, by other people, and whatever its committers chose to put in it. Its
+runs move your estimates (`lt estimate`, `{{estimate K}}` and `{{ends K}}` in what you post),
+`{{start K}}`, `{{end K}}` and `{{took K}}`, and the queue's expected starts. They do nothing
+else: no command runs, posts, or shows something as a tracker's because of them. Where you do not
+trust a repository's history, `[data] dir` names another directory for your record (it waits
+for `lt allow` where it leads out of the project), or remove the clone's months before your
+own runs build on them. The model made from the record (`model.json`) is kept in your cache,
+never in the project, and is made again whenever one of the record's files changes size or
+modification time; a file changed with neither changing leaves the model as it was until the
+next rebuild, which `lt rebuild` forces.
+
+In your state, `~/.local/state/linear-time/projects/<name>-<hash>/` (or under
+`$XDG_STATE_HOME`), with `project.json` naming the root it is for:
+
+| Path | What |
+| --- | --- |
+| `issues/<tracker>/` | the copy (`lt issue path`): `raw/` (what the tracker returned), `items/` (the same as one shape for every tracker), the pages, the index, `archive/` (old items, compressed), the writes waiting to be sent, when you last brought it up to date |
+| `shims/` | the installed shims, the directory put on `PATH` (`lt shims path`) |
+| `runs/starts-<machine>-<YYYY-MM>.jsonl` | a line as each run starts, for `{{due}}` and runs in flight |
+
+In your cache, `~/.cache/linear-time/projects/<name>-<hash>/`: `model.json` and
+`neighbours*.bin`, the tree and the model, made again from the record.
+
+**The pages in the project, if you want them** (to read in an editor, or to commit):
+`pages = "docs/issues"` in a tracker's table writes the copy's pages there too, after each
+update. **Give it a directory of its own**: lt writes `README.md`, `open.md`, `closed.md`,
+`labels.md`, `milestones.md` and a page for each item there. From a project's file it waits
+for `lt allow`, as anything that writes into a directory does. A directory that already holds
+files is refused at the first export until you give it to lt with `lt issue pages --claim`.
+Each page begins with a line saying it is lt's copy and when it was written. lt writes over,
+or removes, only a file that is byte for byte what it wrote there (it keeps the hash of each
+beside the copy): a file of yours, or one of its pages you changed, is left as you left it,
+named once, and that page is not exported; `lt issue pages` and `lt doctor` list them. **lt
+never reads that directory as the tracker's**: what a repository commits there is never shown
+(`lt issue view`, `list`, `search` and `sql` read the copy in your state), and a link there is
+never followed.
+
+`lt state path` prints this checkout's directory, and `lt state list` every one you have:
+where its checkout is (here, gone, not mounted now, or replaced), how many writes wait in it,
+and which repository it is. **The state is checked against its checkout at every use.** Its
+`project.json` keeps the repository's identity (its oldest root commit, `git:<commit>`; a
+project with no git, `name:<its directory's name>`) and a mark of the checkout (its `.git`'s
+inode and birth time), so a repository removed and another made at the same path (a clone
+into a path just used) is found: the old state is set aside, beside the others as
+`<dir>-other-1`, said once with what it holds, and the new checkout starts with its own.
+Nothing in a set-aside state is ever sent or shown here. A shallow clone's oldest commit is
+where its history was cut, so it is another identity than a full clone of the same
+repository: two states, as two clones always are.
+
+**Every copy and every waiting write records the tracker it is for** (`github
+https://github.com/owner/name`, or a files tracker's directory). A write queued for another
+tracker than the one configured now (you changed `repo`, or the write came with a state from
+elsewhere) is held and never sent there: `lt issue pending` shows it as HELD, and `lt issue
+pending --drop N` removes it; make it again if it is still wanted. A write queued by an `lt`
+from before it kept addresses has none: it is held too, shown with what can be told (the
+tracker's name it was queued under, where it was queued from), and sent only once you say
+which tracker it was for, where that is the one configured now: `lt issue pending --resend N
+--to 'github https://github.com/owner/name'` (the address as `lt issue pending` shows it).
+A copy made of another tracker is made again from this one before anything is read from it.
+
+**A checkout moved or renamed** has a new real path, so a new directory. Where the old one
+holds writes waiting, the first `lt` there says so once; `lt state adopt DIR` shows what it
+holds (the writes, by tracker, and the copies) and `lt state adopt --yes DIR` takes it
+(renamed to the new key, its record rewritten). Adopt refuses the state of another
+repository, and one whose checkout is still there; it refuses too where this checkout has a
+state of its own already (`lt state remove` it first, if nothing in it is wanted). A state
+with nothing waiting is not news at a run: a workflow that makes a worktree for each task and
+removes it leaves one each time, which `lt doctor` counts and `lt state remove DIR` removes
+(`--force` where writes wait in it, or its checkout is still here). A root on a drive not
+mounted now is not gone, and is never offered to another checkout.
+
+**A project from before this layout** (with `.linear-time/issues/` or `.linear-time/shims/`)
+is told once, and `lt doctor` names it: those directories are no longer read, a store of
+writes left waiting in one is never sent (look at it, and make again what is still wanted),
+and the shims are installed again with `lt shims install`, the old directory taken off
+`PATH`. Nothing in them is carried over: what a repository could have put there is never
+trusted.
+
+**The record keeps the words of each command** you run through `lt` (up to 40, `argv` under
+`[timer.log]`), and the record is meant to be committed: anyone who can read the repository
+reads them. Credentials are replaced by `<secret>` (flags and variables named for a
+password, token, key or secret; a URL's password; `-u user:password`; `mysql -pSECRET`;
+`sshpass -p`; a header whose name says key, token, secret or authorization; and the shapes
+of the common services' keys), the project's root is written `…` and your home `~`, and
+`[timer.log.redact]` names patterns of your own. What no pattern knows is kept as typed.
+`argv = 0` keeps none of these words; the run's signature (`sig`: the command's first 120
+characters, redacted the same way, with numbers, hashes and paths written short), which the
+estimates group runs by, is kept whatever `argv` says.
+
+One file per machine per month, each line appended in a single write, without a lock: two
+agents timing runs at once cannot tear a line or lose one, and copies merged from several machines never
+meet in one file. **The record's caps** (`[timer.log] keep_runs`, `keep_bytes`,
+`keep_for`) are checked after a run is kept. Past one, the oldest months are summarised: one
+line per call, with its count and spread, and its newest three runs kept whole, so the
+estimates lose nothing they used. Summarising is the one case in which a log file is
+rewritten (by rename, under a lock; never the present month or the one before). With `over
+= "drop"` the oldest months go instead. With `over = "archive"` each is summarised as above
+and also kept whole, gzipped, in `runs/archive/<machine>-<month>.jsonl.gz` (`zcat` reads it),
+for `lt backtest --archived` and `lt rebuild --archived`, which read it in place of the
+month's summary; nothing else reads it, and it counts toward no cap. The model `lt rebuild
+--archived` makes is that command's answer alone: it is not kept, and no estimate rests on it. Not the default: the
+summaries keep what an estimate uses, and a compressed file merges badly in git (the
+`.gitignore` block of [Set up a project](setup.md) leaves `runs/archive/` out). `lt log status` shows where the record
+stands.
+
+A run's start is kept apart from the record (in your state, per checkout) until its end is.
+An `lt` killed outright, a machine stopped, or an older `lt` (whose short calls were never
+closed) leaves starts with no end, which `lt doctor` counts by kind. `lt log close-gone` closes
+those begun here more than a day ago (`--older DAYS`) whose `lt` is gone and whose command left
+nothing running, by an end line beside them; it never closes one of another machine, one whose
+`lt` is there, or one whose command's processes still run, and says each it left and why.
+`--dry-run` says what it would close. `lt doctor` also warns of a run going three times its
+estimate and a quarter of an hour past it, and `lt queue` says how far past its expected end a
+run is.
+
+Words of a command can be kept out of the record: credentials (`--password X`, `--token=X`
+and the like) always are, and `[timer.log.redact]` names patterns of your own.
+
+Outside the project: the user's level ([levels](levels.md)), the trust store at
+`$XDG_STATE_HOME/linear-time/trust.json` (`~/.local/state/...`), and the user's shims and
+model under `$XDG_DATA_HOME/linear-time/` (`~/.local/share/...`).

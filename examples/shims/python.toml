@@ -1,0 +1,17 @@
+# Ready-made shims for a Python project: a start, to be edited. Import with
+#   lt shims import examples/shims/python.toml --group python
+# and then `lt shims install`.
+
+[shims.pytest]
+group = "python"
+skip = ["--version", "--help", "--collect-only"]
+kind = "pytest"
+
+[shims.tox]
+group = "python"
+skip = ["--version", "--help"]
+
+[shims.pip]
+group = "python"
+only = ["install"]
+kind = "pip-install"

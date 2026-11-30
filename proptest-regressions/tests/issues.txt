@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0400bd89726bba501fc29199d6d7e9760dec9e9651300a4719ef0b1a63c8f820 # shrinks to ([(false, 0, false), (false, 0, false)], (0, None, false, false, false), false, [Retitle(0)])
+cc d08cfd8cecb07563e479505bdd85cb56646546e8bf2fbdb01c1f52d519c6d3dc # shrinks to [Away, Create("a"), Back, Label(3, false, "bug")]: a write to pending-1 its own drain sent

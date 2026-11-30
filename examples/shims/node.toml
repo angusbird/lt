@@ -1,0 +1,19 @@
+# Ready-made shims for a Node project: a start, to be edited. Import with
+#   lt shims import examples/shims/node.toml --group node
+# and then `lt shims install`.
+
+[shims.npm]
+group = "node"
+only = ["ci", "install", "test", "run"]
+skip = ["--version", "--help"]
+kind = "npm-{1}-{2}"
+
+[shims.npx]
+group = "node"
+skip = ["--version", "--help"]
+
+[shims.pnpm]
+group = "node"
+only = ["install", "test", "run", "build"]
+skip = ["--version", "--help"]
+kind = "pnpm-{1}-{2}"

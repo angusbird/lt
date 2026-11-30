@@ -1,0 +1,160 @@
+[package]
+name = "linear-time"
+version = "1.0.0"
+edition = "2024"
+# The oldest Rust lt builds with: CI's `msrv` job holds it true.
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+authors = ["Bree Bird"]
+description = "Time from the clock, estimates from the record, issues from a copy kept current: for agents working on a project"
+readme = "README.md"
+repository = "https://github.com/birdbree/lt"
+documentation = "https://github.com/birdbree/lt/tree/main/docs"
+# What the published crate holds: what builds lt, and what is read beside it. Not the tests,
+# their fixtures, CI's files or the pinned toolchain (which would make `cargo install` fetch
+# that toolchain).
+include = [
+    "/src/**/*.rs",
+    "/docs/**/*.md",
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/README.md",
+    "/AGENTS.md",
+    "/CHANGELOG.md",
+    "/LICENSE-APACHE",
+    "/LICENSE-MIT",
+]
+keywords = ["agents", "timing", "estimate", "github", "timestamp"]
+categories = ["command-line-utilities", "development-tools"]
+default-run = "lt"
+
+[[bin]]
+name = "lt"
+path = "src/main.rs"
+
+[[bin]]
+name = "linear-time"
+path = "src/bin/linear-time.rs"
+
+[[test]]
+name = "gh"
+path = "tests/gh.rs"
+harness = false
+required-features = ["github"]
+
+[[test]]
+name = "gh_live"
+path = "tests/gh_live.rs"
+required-features = ["github"]
+
+[[example]]
+name = "made_up_copy"
+required-features = ["github"]
+
+[[test]]
+name = "issues"
+path = "tests/issues.rs"
+harness = false
+required-features = ["issues"]
+
+[features]
+# Everything by default. Without `sql`, `lt issue sql` is left out (and DataFusion's long
+# build with it); without `github`, GitHub's adapter; without `issues` too, lt is the timer
+# and the stamps alone.
+default = ["issues", "github", "sql"]
+# The cache over any tracker: `lt issue`, the model, and the `files` adapter. Its one
+# dependency of its own is `zip`, for the archive of old items.
+issues = ["dep:zip"]
+# GitHub's adapter, through the `gh` program.
+github = ["issues"]
+# SQL over the cache's copy: `lt issue sql`, by DataFusion.
+sql = ["issues", "dep:datafusion", "dep:tokio", "dep:async-trait"]
+
+[dependencies]
+# DataFusion's table interface is an async trait: needed to read the index, and already built
+# with DataFusion.
+async-trait = { version = "0.1", optional = true }
+clap = { version = "4.6", features = ["derive"] }
+clap_complete = "4.6"
+# Only what the queries need: SQL, and the string, date-time, regular-expression and list
+# functions. No Parquet, Avro, compression or object store backends.
+datafusion = { version = "56", default-features = false, features = [
+    "sql",
+    "nested_expressions",
+    "string_expressions",
+    "datetime_expressions",
+    "regex_expressions",
+    "unicode_expressions",
+    "recursive_protection",
+], optional = true }
+# Gzip for the run record's archive (`over = "archive"`): the usual crate, pure Rust by its
+# default backend (miniz_oxide), and what `zcat` reads.
+flate2 = "1.1"
+jiff = "1.0"
+libc = "0.2"
+# The model's file: serde's own compact binary form, so a model at its cap loads within the
+# estimate's few milliseconds (JSON took 12 ms for 2 MB).
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
+regex = "1.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The trust store: each allowed level's files by SHA-256, so a file cannot be made to pass as one
+# the user read and allowed (the RustCrypto project's, the usual choice).
+sha2 = "0.11"
+# Temporary files: every write by rename (the copy, the index, the record's model, the
+# shims, the trust store) and the shims' links, named in the target's own directory and
+# persisted over it; the filled standard input of `lt stamp --stdin`.
+tempfile = "3"
+# The archive of a copy's old items: one zip a year (or month), deflated by flate2 over
+# miniz_oxide (pure Rust: `cargo install` needs no C compiler). Its central directory is the
+# table of contents, one item is read without unpacking the rest, and a rewrite copies the
+# entries it keeps without compressing them again.
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2"], optional = true }
+tokio = { version = "1", default-features = false, features = ["rt"], optional = true }
+toml = "1"
+
+[dev-dependencies]
+# Property tests: bounded cases in `cargo test`, more with PROPTEST_CASES=<n> for a long run.
+# The forking and timeout runners are left out: no property needs them.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[lints.clippy]
+# The default groups, and beyond them pedantic: it catches needless clones, loose casts and
+# unidiomatic code that the default set lets through. Each of its lints turned off is named
+# below with the reason.
+pedantic = { level = "warn", priority = -1 }
+# Every unsafe block says why it is sound, in a SAFETY comment.
+undocumented_unsafe_blocks = "warn"
+dbg_macro = "warn"
+todo = "warn"
+# Minutes, seconds and counts move between f64, u64 and i64 throughout; the values are small
+# and the rounding is the intent.
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+# The commands' functions return Result for one error type whose message says it all; an
+# "# Errors" section on each would repeat it.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Plain functions in a binary's library, which is published with the crate but promises
+# nothing (lib.rs's crate doc says so): must_use on each is noise.
+must_use_candidate = "allow"
+# `s.push_str(&format!(..))` reads plainly; `write!` to a String needs a Result thrown away.
+format_push_string = "allow"
+
+# Symbols stripped from what `cargo install` builds: a third of the binary, of no use to a user.
+[profile.release]
+strip = true
+
+# Dependencies built without debug info in development: DataFusion's would make every test
+# binary hundreds of megabytes and slow to link. Our own code keeps it.
+[profile.dev.package."*"]
+debug = false
+# Our own code a little optimised in development: the model's tests build hundreds of models,
+# which unoptimised take most of a minute. Dependencies are left as they are.
+[profile.dev.package.linear-time]
+opt-level = 1

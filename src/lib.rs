@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! linear-time: time from the clock, estimates from the record, issues from a copy kept current.
+//!
+//! This library is the `lt` program's own, for its binaries and tests. It is not a stable
+//! interface: any release may change it. What a version promises is in `CHANGELOG.md`: the
+//! commands, their output meant for scripts, the configuration, the placeholders and the files
+//! lt keeps.
+//!
+//! An agent has a loose hold on linear time: it types a time from memory, quotes a build as
+//! ten minutes that takes fifty, and reads an issue that changed an hour ago. The `lt`
+//! command takes each of those out of its hands: the clock is read, never typed; an estimate
+//! comes from a record of what such runs took; what is read of GitHub is a copy kept current
+//! by the same tool that writes.
+
+pub mod error;
+
+/// A variable only the tests set (`LINEAR_TIME_TEST_NOW`, `LINEAR_TIME_FAKE_LOAD`, the
+/// traces): read in a debug build, never in a release one, so what a person installs answers
+/// to none of them.
+pub fn test_var(name: &str) -> Option<std::ffi::OsString> {
+    if cfg!(debug_assertions) {
+        std::env::var_os(name).filter(|v| !v.is_empty())
+    } else {
+        None
+    }
+}
+
+// The clock and the stamps.
+pub mod clock;
+pub mod stamp;
+// The timer and its record.
+pub mod timer;
+// The queue and the shims.
+pub mod queue;
+pub mod shims;
+// The issues: GitHub's adapter, and the copy over any tracker.
+#[cfg(feature = "github")]
+pub mod github;
+#[cfg(feature = "issues")]
+pub mod issues;
+// The configuration, its levels and what trust holds back; the requests' rules.
+pub mod config;
+pub mod levels;
+pub mod requests;
+// The command line, the doctor, and the plumbing.
+pub mod cli;
+pub mod doctor;
+pub mod fsutil;
+pub mod name;
+pub mod state;
+pub mod term;
+
+/// Property tests' settings: `cases` in `cargo test`, or `PROPTEST_CASES` where set, for a
+/// long run. A failure's shrunk case is kept in `proptest-regressions/`, which is committed.
+#[cfg(test)]
+pub(crate) fn prop_config(cases: u32) -> proptest::test_runner::Config {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(cases);
+    proptest::test_runner::Config::with_cases(cases)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The tests' variables are read by a debug build, and by a release build never
+    /// (`cargo test --release --lib test_variables` runs this the other way).
+    #[test]
+    fn test_variables_are_read_only_in_a_debug_build() {
+        // SAFETY: this test alone sets the variable, and reads it back in this thread.
+        unsafe { std::env::set_var("LINEAR_TIME_C27_PROBE", "1") };
+        let read = super::test_var("LINEAR_TIME_C27_PROBE").is_some();
+        assert_eq!(read, cfg!(debug_assertions));
+    }
+}

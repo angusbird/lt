@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: Something is wrong
+description: lt did something it should not, or did not do what it should.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: The command you ran, what it printed, and what you expected it to do.
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: lt --version
+      description: The version and the features it was built with.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: lt doctor --json
+      description: >
+        What lt finds of its own setup. Read it before you paste it: it names your project's
+        paths, and you may shorten or blank any you would rather not show.
+      render: json
+  - type: textarea
+    id: config
+    attributes:
+      label: lt config --for --origin -- <the command>
+      description: >
+        Where the command that went wrong was a run or a shim's call: what lt would do with
+        it, and the file and line each setting came from.
+      render: text
+  - type: input
+    id: platform
+    attributes:
+      label: The system
+      description: macOS or Linux, and its version.

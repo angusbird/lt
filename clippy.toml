@@ -1,0 +1,8 @@
+# Words in doc comments that are names, not code (clippy's doc_markdown lint).
+doc-valid-idents = ["DataFusion", ".."]
+# A path is never pushed onto from a variable: a name read back becomes a path's part only
+# through `name::Name` (`tests/guard.rs` reads the other calls that make a path; this one reads
+# alike on a `Vec`, so it is held here, by type).
+disallowed-methods = [
+    { path = "std::path::PathBuf::push", reason = "join a literal, a constant or a `name::Name` (`path_in`, `file_in`)" },
+]

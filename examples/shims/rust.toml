@@ -1,0 +1,9 @@
+# Ready-made shims for a Rust project: a start, to be edited. Import with
+#   lt shims import examples/shims/rust.toml --group rust
+# and then `lt shims install`. Each long cargo command is kept as its own kind.
+
+[shims.cargo]
+group = "rust"
+only = ["build", "check", "clippy", "test", "nextest", "bench", "run", "doc", "install"]
+skip = ["--version", "-V", "--help", "-h"]
+kind = "cargo-{1}"

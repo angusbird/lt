@@ -1,0 +1,8 @@
+# Ready-made shims for a project built with make: a start, to be edited. Import with
+#   lt shims import examples/shims/make.toml --group make
+# and then `lt shims install`. A target is kept as its own kind (`make-all`, `make-test`).
+
+[shims.make]
+group = "make"
+skip = ["--version", "--help", "-n", "--dry-run", "-q", "--question"]
+kind = "make-{1}"

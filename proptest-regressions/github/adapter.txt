@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a11e490f9ebeea86eb48f7a003a21a59f2b45c3b5640108d38a9fc558e07fc6b # shrinks to v = Object {"headRefName": Object {"__typename": Array [Number(6.996994837467591e-35)]}}, lists = Null
+cc 83b508d4fd639d6c3e62b748cdc8a7fe65ba2319bbc19f517959caf8130d39ed # shrinks to v = Object {"__typename": String("PullRequest"), "comments": Object {}, "commits": Object {}, "mergeCommit": Object {"oid": String("   𐄀𮯰")}, "reviews": Object {}, "submittedAt": Number(7), "timelineItems": Object {}}, lists = Object {"number": Number(0.0), "updatedAt": Number(-1.67282993304367e-193)}

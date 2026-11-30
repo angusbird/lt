@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# The checks of every change, through `ci/check.sh` (what a contributor runs too): on Linux in
+# the image `ci/Dockerfile` makes, and on macOS natively (lt has code of its own for each).
+# The one check the repository's rules require is `ci`, which passes only when every job
+# here has, so the rule names one thing however the jobs change.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.steps }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        steps:
+          - fmt config-docs doc deny package
+          - clippy-default test-default hostile-env
+          - clippy-github test-github
+          - clippy-issues test-issues
+          - clippy-none test-none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/cargo-home
+            target
+          key: linux-${{ matrix.steps }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: linux-${{ matrix.steps }}-
+      - name: The image
+        run: docker build -t lt-ci -f ci/Dockerfile .
+      - name: ci/check.sh ${{ matrix.steps }}
+        run: |
+          mkdir -p ~/cargo-home
+          docker run --rm -e CI=true -v "$PWD:/work" -v "$HOME/cargo-home:/tmp/cargo-home" \
+            -w /work --user "$(id -u):$(id -g)" lt-ci ci/check.sh ${{ matrix.steps }}
+
+  macos:
+    name: macOS (${{ matrix.steps }})
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        steps:
+          - clippy-default test-default hostile-env
+          - clippy-github test-github
+          - clippy-issues test-issues
+          - clippy-none test-none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-${{ matrix.steps }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: macos-${{ matrix.steps }}-
+      - name: The pinned toolchain
+        run: rustup toolchain install
+      - name: ci/check.sh ${{ matrix.steps }}
+        run: ci/check.sh ${{ matrix.steps }}
+
+  msrv:
+    name: The oldest Rust named (rust-version)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The toolchain of rust-version
+        run: rustup toolchain install --profile minimal "$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+      - run: ci/check.sh msrv
+
+  ci:
+    name: ci
+    if: always()
+    needs: [linux, macos, msrv]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          echo "$RESULTS" | jq -e 'all(.[]; . == "success")'

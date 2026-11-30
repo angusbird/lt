@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f702306199cae9fe5cc4b81611600e133e9aee1ca8c06321652bee85280d05d7 # shrinks to ([("2030-01", false, [1])], [Stray(0, 0)])

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 829bfe31f247a459f8208754cfa7638b363f362e2327fc25e60eda902a8ccdf6 # shrinks to c = Case { enabled: false, heavy_kinds: false, heavy_calls: false, light_under: None, tiers: false, shim_kind: false, shim_group: None, shim_queue: None, only: false, env_group: None, args: [] }

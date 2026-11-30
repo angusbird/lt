@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# The image needs the pinned toolchain's file alone: nothing else of the checkout (its build
+# output above all) is sent to the builder.
+*
+!rust-toolchain.toml

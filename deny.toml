@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# `cargo deny check`: what the dependencies may be. Run by CI (`ci/check.sh deny`).
+
+[graph]
+# The platforms lt is built for: dependencies of other platforms alone (wasm, Windows) are
+# not checked, since they are never built.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# Every advisory of the RustSec database against a dependency fails the check, an unmaintained
+# crate among them, unless it is named here with its reason.
+ignore = []
+
+[licenses]
+# Licences that let the whole be offered as `MIT OR Apache-2.0`: permissive ones alone.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# More than one version of a crate is said, not refused: the SQL engine's tree holds a few,
+# and a refusal would stop every update until each upstream moved.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+# crates.io alone: no other registry and no git dependency.
+unknown-registry = "deny"
+unknown-git = "deny"

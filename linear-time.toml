@@ -1,0 +1,23 @@
+# linear-time's own configuration: its checks are timed by lt where it is installed, and wait
+# their turn beside the machine's other heavy runs. What lt records here (`.linear-time/`) is
+# each contributor's own and is never committed. The zone is not set, so each contributor's
+# times are in their own system's zone.
+root = true
+
+[timer.log]
+# The build directory's age is a feature of a build's estimate.
+build_dirs = ["target"]
+
+[queue]
+enabled = true
+
+# The checks' long steps (`ci/check.sh`'s kinds): one at a time on the machine. A class is
+# counted by its name across every project of the user, so these wait beside any other
+# project's heavy runs too.
+[queue.classes.heavy]
+kinds = [
+    "clippy-default", "clippy-github", "clippy-issues", "clippy-none",
+    "test-default", "test-github", "test-issues", "test-none",
+    "doc", "props", "hostile-env", "msrv", "package",
+]
+at_once = 1
