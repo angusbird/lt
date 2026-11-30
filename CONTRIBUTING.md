@@ -35,6 +35,12 @@ STEP`) and its long steps wait their turn beside your other heavy runs (the repo
 `linear-time.toml`). The record it keeps is yours, in `.linear-time/`, which git ignores; no
 run of anyone's is ever committed. Without an installed `lt`, the steps run bare.
 
+CI also reads the commits a pull request brings for credentials, with
+[gitleaks](https://github.com/gitleaks/gitleaks) and its own rules (`gitleaks git
+--log-opts=main..HEAD .` does the same here). A find that is no credential (a test's made-up
+token) is allowed by its fingerprint in `.gitleaksignore`, one line each, with the reason above
+it.
+
 On macOS a debug build may print `ld: __eh_frame section too large ... compact unwind` for
 each binary. It is the linker's note on a large debug binary, not an error and not a lint;
 nothing needs doing about it.

@@ -1,0 +1,5 @@
+# What gitleaks may let by, one find each, by its fingerprint (commit:file:rule:line).
+#
+# The redaction test's fixture: a made-up token that tests/log.rs gives `lt run` to see it
+# kept out of the record. It is no credential of anyone's.
+ef0c31491bbbffcf9d7d1ab8a43d45bc2860cea5:tests/log.rs:generic-api-key:47
