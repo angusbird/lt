@@ -89,9 +89,10 @@ does not get the binary's rule of where it writes unless it calls `fsutil::guard
 `main` changes by pull request alone (`.github/rulesets/main.json`, put in force by
 `ci/apply-rules.sh`): the `ci` check passed on the branch brought up to date with `main`, one
 approval from the code owner (`.github/CODEOWNERS`), every conversation resolved, and a
-linear history (a pull request is squashed or rebased); no force push to `main` and no
-deletion of it. A release tag `v*` is made, moved or deleted by an administrator alone. An
-administrator may pass by the rules, to mend a CI that is itself broken; no one else may.
+linear history (a pull request is merged by squashing it into one commit, the one way the
+repository allows); no force push to `main` and no deletion of it. A release tag `v*` is
+made, moved or deleted by an administrator alone. An administrator may pass by the rules, to
+mend a CI that is itself broken; no one else may.
 
 The crate is published from the release workflow's last job, in the environment `crates-io`
 (`.github/environments/crates-io.json`, made by `ci/apply-rules.sh` before the first tag: a

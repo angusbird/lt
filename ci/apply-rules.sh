@@ -14,9 +14,9 @@
 #
 # `main.json`: the default branch changes by pull request alone, with the `ci` check passed on
 # the branch brought up to date, the code owner's approval (one), every conversation resolved,
-# a linear history, no force push and no deletion. `tags.json`: a release tag `v*` is made,
-# moved or deleted by none but an administrator. An administrator may pass by either (to mend
-# a CI that is itself broken); no one else may.
+# a linear history (a pull request merged by squash alone), no force push and no deletion.
+# `tags.json`: a release tag `v*` is made, moved or deleted by none but an administrator. An
+# administrator may pass by either (to mend a CI that is itself broken); no one else may.
 #
 # `environments/crates-io.json`: the environment the release workflow's publish job runs in.
 # A job that names an environment no one made makes it on its first run, with no protection
