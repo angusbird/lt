@@ -8,7 +8,7 @@ keeps are what a version number promises.
 
 ## [Unreleased]
 
-## [1.0.0] - RELEASE_DATE
+## [1.0.0] - 2026-11-30
 
 The first release.
 
