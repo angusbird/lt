@@ -1,6 +1,7 @@
 # linear-time
 
 [![CI](https://github.com/birdbree/lt/actions/workflows/ci.yml/badge.svg)](https://github.com/birdbree/lt/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/linear-time.svg)](https://crates.io/crates/linear-time)
 
 Time from the clock, estimates from the record, and issues from a copy kept current: one
 command, `lt`, for agents (and people) working on a project.
