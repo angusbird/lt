@@ -2,8 +2,14 @@
 //! Runs at the background's priority (for 1.0): asked by `lt run
 //! --background`, a class's or a shim's `background = true`; the command and what it starts in
 //! the platform's low class, read back from the processes themselves (`ps`: macOS's background
-//! class shows priority 4; Linux's nice 19); kept on the lines; estimated from a history of
-//! their own.
+//! class shows priority 4 or less; Linux's nice 19); kept on the lines; estimated from a
+//! history of their own.
+//!
+//! On macOS `ps`'s `pri` is the priority a process is scheduled at now, not its base. The
+//! background class's base is 4, and a process that has used the processor while others wait
+//! is scheduled below its base for a while (a busy CI machine read 3), so the background is 4
+//! or less. That bound is not loose: an ordinary process sits near 31, or above it at a
+//! negative nice, so the two are still told apart.
 
 mod common;
 
@@ -12,11 +18,14 @@ use common::Project;
 /// What a process and its child say of their priority: `pri nice` twice, one line each.
 const SAY: &str = "ps -o pri=,nice= -p $$; sh -c 'ps -o pri=,nice= -p $$'";
 
-/// Whether a line of `ps -o pri=,nice=` is the background's.
+/// Whether a line of `ps -o pri=,nice=` is the background's (macOS: `pri` 4 or less, as the
+/// header says; Linux: nice 19).
 fn low(line: &str) -> bool {
     let w: Vec<&str> = line.split_whitespace().collect();
     if cfg!(target_os = "macos") {
-        w.first() == Some(&"4")
+        w.first()
+            .and_then(|p| p.parse::<u32>().ok())
+            .is_some_and(|p| p <= 4)
     } else {
         w.get(1) == Some(&"19")
     }
