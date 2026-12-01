@@ -432,8 +432,17 @@ fn shown_argv(argv: &[String]) -> String {
         .join(" ")
 }
 
-/// `lt queue cancel N`: a held run taken out before it runs.
-pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>, force: bool) -> Result<()> {
+/// `lt queue cancel N`: a held run taken out before it runs; with `running`, one going stopped.
+pub fn cmd_cancel(
+    c: &Config,
+    id: &str,
+    by: Option<&str>,
+    force: bool,
+    running: bool,
+) -> Result<i32> {
+    if running {
+        return cancel_running(c, id, by);
+    }
     let e = entry(c, id)?;
     if force {
         if !e.state.left_alone() {
@@ -455,7 +464,7 @@ pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>, force: bool) -> Result
             "{} set aside: it no longer counts as held here (its files are left as they are)",
             e.tag()
         );
-        return Ok(());
+        return Ok(0);
     }
     if let State::Later(_) = e.state {
         bail!("{} is {}", e.tag(), e.state.alone_words());
@@ -478,14 +487,16 @@ pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>, force: bool) -> Result
     });
     if e.state == State::Running {
         bail!(
-            "{} is running{starter}: it is not cancelled; stopping that process stops it",
-            e.tag()
+            "{} is running{starter}: it is not cancelled; `lt queue cancel {} --running` stops it",
+            e.tag(),
+            e.run.id
         );
     }
     if e.state == State::Held && claim.as_ref().is_some_and(super::drain::Claim::holds) {
         bail!(
-            "{} is starting{starter}: it is not cancelled; stopping that process stops it",
-            e.tag()
+            "{} is starting{starter}: it is not cancelled; once it runs, `lt queue cancel {} --running` stops it",
+            e.tag(),
+            e.run.id
         );
     }
     if e.state != State::Held {
@@ -497,6 +508,370 @@ pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>, force: bool) -> Result
     }
     super::event(&state, e.run.id, "cancelled", clock.epoch(), by)?;
     println!("{} cancelled: it will not run", e.tag());
+    Ok(0)
+}
+
+/// `lt queue cancel N --running`: a held run that is going stopped, as a stop of `lt run` stops
+/// one: its starter told (TERM), which passes it on to the command (its group, where it has one
+/// of its own) and sweeps what is left of the group once the command has ended; where the
+/// starter has not exited after `stop_grace` and ten seconds, or is gone while the group lives,
+/// the group stopped here, only where it is provably the current attempt's. `stopped` is written
+/// first, with who asked and the attempt, and stays over the `ended` the starter writes after.
+/// Then it looks: "stopped" only where nothing of the attempt still runs, else what does, and 1.
+/// A run claimed on another host is never stopped from this one.
+fn cancel_running(c: &Config, id: &str, by: Option<&str>) -> Result<i32> {
+    let clock = c.clock()?;
+    let state = crate::state::ensure(&c.root)?;
+    let (e, claim) = {
+        let _lock = super::lock(&state)?;
+        let e = entry(c, id)?;
+        if e.state.left_alone() {
+            bail!("{} is {}", e.tag(), e.state.alone_words());
+        }
+        let claim = super::drain::claim_of(&state, e.run.id);
+        if e.state == State::Held && claim.is_some() {
+            bail!(
+                "{} is starting: once it runs, `lt queue cancel {} --running` stops it",
+                e.tag(),
+                e.run.id
+            );
+        }
+        if e.state != State::Running {
+            bail!(
+                "{} is {}, not running: {}",
+                e.tag(),
+                e.state.word(),
+                if e.state == State::Held {
+                    format!("`lt queue cancel {}` takes a held run out", e.run.id)
+                } else {
+                    "nothing to stop".to_string()
+                }
+            );
+        }
+        let Some(claim) = claim else {
+            bail!(
+                "{} is running and has no claim: nothing is known to stop",
+                e.tag()
+            );
+        };
+        if claim.host != crate::fsutil::hostname() {
+            bail!(
+                "{} was started on {}: nothing is stopped from this host; stop it there",
+                e.tag(),
+                claim.host
+            );
+        }
+        super::drain::test_point("stopping")?;
+        let k = claim.attempt.or_else(|| super::current_attempt(&e.events));
+        let mut more = serde_json::Map::new();
+        if let Some(k) = k {
+            more.insert("attempt".into(), k.into());
+        }
+        super::event_with(&state, e.run.id, "stopped", clock.epoch(), by, more)?;
+        // Ended by itself as the stop was being written: the stop is history, and nothing is
+        // signalled.
+        let now = entry(c, id)?;
+        if now.state == State::Ended {
+            let exit = super::attempt_lines(&now.events, k)
+                .iter()
+                .rev()
+                .find(|ev| ev.event == "ended")
+                .and_then(|ev| ev.more.get("exit"))
+                .map_or_else(|| "unknown".to_string(), ToString::to_string);
+            println!(
+                "{} had ended by itself (exit {exit}) before it was stopped: nothing was signalled",
+                e.tag()
+            );
+            return Ok(0);
+        }
+        (e, claim)
+    };
+    let stop = stop_going(&claim, super::current_group(&e.events), c.stop_grace);
+    for l in &stop.notes {
+        eprintln!("lt: {}: {l}", e.tag());
+    }
+    // Stopped as far as it could be, and something may still run: said, and 1 (2 is a refusal).
+    if !stop.still.is_empty() {
+        eprintln!(
+            "lt: {} may still be running: {}; `lt queue show {}` says when it has ended, and `lt doctor` names what is left of its group",
+            e.tag(),
+            stop.still.join("; "),
+            e.run.id
+        );
+        return Ok(1);
+    }
+    let who = by.map_or_else(String::new, |b| format!(" by {}", words(c, b)));
+    println!(
+        "{} stopped{who}: {}",
+        e.tag(),
+        if stop.done.is_empty() {
+            "nothing of it was running".to_string()
+        } else {
+            stop.done.join("; ")
+        }
+    );
+    Ok(0)
+}
+
+/// `lt queue held --remove-half N`: a half-written run's directory (no `run.json`) older than
+/// an hour removed, by the full path made from its number; one with a `run.json`, or younger
+/// (its writer may be at it), refused.
+pub fn cmd_remove_half(c: &Config, id: &str) -> Result<()> {
+    let n = super::id_of(id)?;
+    let dir = super::run_dir(&super::dir_in(&c.state_dir), n)?;
+    if !dir.is_dir() {
+        bail!(
+            "#{n} has no directory here ({}): nothing to remove",
+            dir.display()
+        );
+    }
+    if dir.join("run.json").exists() {
+        bail!(
+            "#{n} has its run.json ({}): it is whole, never removed this way (`lt queue cancel {n}` takes a held run out)",
+            dir.display()
+        );
+    }
+    let age = super::doctor::half_age(&dir).unwrap_or(0);
+    if age < super::doctor::HALF_AGE {
+        bail!(
+            "#{n} ({}) was made {} ago, under an hour: its writer may still be at it; try again later",
+            dir.display(),
+            crate::clock::duration(age as f64 / 60.0, false)
+        );
+    }
+    super::drain::test_point("remove-half")?;
+    // A link where its directory should be: the link alone goes, what it leads to is left.
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        crate::fsutil::remove(&dir)?;
+        println!(
+            "removed the link {}, where #{n}'s directory would be (what it led to is left as it was)",
+            dir.display()
+        );
+        return Ok(());
+    }
+    // Taken out of the runs' place first, then looked at again: a writer that was only slow and
+    // made its run.json meanwhile keeps its run.
+    let aside = crate::name::Name::<crate::name::of::Held>::checked(&n.to_string())?
+        .path_in(&super::dir_in(&c.state_dir).join("removing"));
+    crate::fsutil::rename_dir(&dir, &aside)?;
+    if aside.join("run.json").exists() {
+        crate::fsutil::rename_dir(&aside, &dir).map_err(|e| {
+            Error(format!(
+                "#{n} gained its run.json as it was being removed, and could not be put back: it is at {} ({e})",
+                aside.display()
+            ))
+        })?;
+        bail!(
+            "#{n} ({}) gained its run.json as it was being removed: it is whole, and kept",
+            dir.display()
+        );
+    }
+    crate::fsutil::remove_dir_all(&aside)?;
+    println!("removed {}: #{n}, half written", dir.display());
+    Ok(())
+}
+
+/// What a stop of a going run did: what it stopped, what it says beside (what it did not touch,
+/// and why), and what still runs when it looked last.
+struct Stop {
+    done: Vec<String>,
+    notes: Vec<String>,
+    still: Vec<String>,
+}
+
+/// A going run's starter told to stop, and its current attempt's group stopped where it is
+/// provably the run's; then looked at again.
+fn stop_going(claim: &super::drain::Claim, group: Option<(i64, Option<u64>)>, grace: f64) -> Stop {
+    let wait = |done: &dyn Fn() -> bool, secs: f64| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
+        while !done() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        done()
+    };
+    let provable = super::group_provable(group);
+    let group_there = || provable.is_some() && super::group_provable(group).is_some();
+    let sweep = |g: i64, grace: f64| crate::timer::sweep(i32::try_from(g).unwrap_or(0), grace);
+    let mut done = vec![];
+    let mut notes = vec![];
+    if claim.lives() {
+        // Its own stop passes the signal on to the command and sweeps what is left.
+        // SAFETY: kill sends a signal to the starter this claim names, alive as recorded.
+        unsafe { libc::kill(libc::pid_t::try_from(claim.pid).unwrap_or(0), libc::SIGTERM) };
+        if wait(&|| !claim.lives(), grace + 10.0) {
+            done.push(format!("its starter (pid {}) stopped", claim.pid));
+        } else if let Some(g) = provable {
+            sweep(g, 0.0);
+            done.push(format!(
+                "its starter (pid {}) did not stop at TERM, so its command's group {g} was sent TERM and KILL",
+                claim.pid
+            ));
+            wait(&|| !claim.lives(), 10.0);
+        }
+    } else if let Some(g) = provable {
+        sweep(g, grace);
+        done.push(format!(
+            "its command's group {g} stopped (its starter was gone)"
+        ));
+    }
+    match group {
+        None => notes.push(
+            "no group of its command is recorded for this attempt (a start by hand in a terminal's foreground has none), so its command's own processes were not swept".into(),
+        ),
+        Some((g, _)) if provable.is_none() && !crate::fsutil::group_lives(g, None) => {}
+        Some((_, None)) if provable.is_none() => {}
+        Some((g, Some(_))) if provable.is_none() => notes.push(format!(
+            "the recorded group {g} is not this run's (its leader started at another time): it was not signalled"
+        )),
+        _ => {}
+    }
+    // Killed processes take a moment to go.
+    wait(&|| !claim.lives() && !group_there(), 2.0);
+    let mut still = vec![];
+    if claim.lives() {
+        still.push(format!("its starter (pid {}) still runs", claim.pid));
+    }
+    if let Some(g) = provable.filter(|_| group_there()) {
+        still.push(format!("its command's group {g} still runs"));
+    }
+    if let Some((g, None)) = group
+        && crate::fsutil::group_lives(g, None)
+    {
+        still.push(format!(
+            "the recorded group {g} still runs, and with no start recorded for its leader it is not provably this run's, so it was not signalled: look at it, and stop it by hand if it is"
+        ));
+    }
+    Stop { done, notes, still }
+}
+
+/// Whether a run's last attempt is over, as `retry` must know before it holds the run again:
+/// refused while its starter, or the process group its command ran in, still runs (or a group
+/// of that id that cannot be told to be the run's or not), and while another host's claim holds
+/// with no `ended` of the attempt written there. The other host, where the claim is another's.
+fn last_attempt_over(e: &Entry, claim: Option<&super::drain::Claim>) -> Result<Option<String>> {
+    let here = crate::fsutil::hostname();
+    let ended = super::current_ended(&e.events);
+    let not_over = if e.state == State::Stopped {
+        "is still stopping"
+    } else {
+        "is not over"
+    };
+    if let Some(cl) = claim.filter(|cl| cl.holds() && !ended) {
+        if cl.host != here {
+            bail!(
+                "{} was started on {}, and its starter there has not written its end: retry it once it has (a process of that host cannot be judged from here)",
+                e.tag(),
+                cl.host
+            );
+        }
+        bail!(
+            "{} {not_over} (pid {}): try again when it has ended",
+            e.tag(),
+            cl.pid
+        );
+    }
+    let elsewhere = claim.map(|cl| cl.host.clone()).filter(|h| *h != here);
+    // Refusing needs no proof, as signalling does: a living group of the recorded id with no
+    // start recorded for its leader may be the run's, so it is waited for too.
+    if elsewhere.is_none()
+        && let Some((g, g0)) = super::current_group(&e.events)
+    {
+        if super::group_provable(Some((g, g0))).is_some() {
+            bail!(
+                "{} {not_over}: its command's group {g} still runs; try again when it has ended (`lt doctor` names what is left of it)",
+                e.tag()
+            );
+        }
+        if g0.is_none() && g > 1 && crate::fsutil::group_lives(g, None) {
+            bail!(
+                "{} {not_over}, or may be: a process group {g} lives, the id its command's group had, and with no start recorded for its leader lt cannot tell whether it is this run's; try again once it has ended, or look at its processes (`pgrep -l -g {g}`)",
+                e.tag()
+            );
+        }
+    }
+    Ok(elsewhere)
+}
+
+/// `lt queue retry N`: a run that ended (or was stopped) held again for its window, its claim
+/// set aside and kept, at most `[queue.held] max_retries` times. Retrying is holding again: it
+/// is checked against the configuration runs still held were held under, as a hold is. A
+/// refusal writes nothing.
+pub fn cmd_retry(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
+    if c.queue.held_off {
+        bail!("runs are not held here: [queue.held] enabled = false, so none is held again");
+    }
+    let n = super::id_of(id)?;
+    let clock = c.clock()?;
+    let state = crate::state::ensure(&c.root)?;
+    let _lock = super::lock(&state)?;
+    let e = entry(c, id)?;
+    match &e.state {
+        State::Ended | State::Stopped => {}
+        State::Left => bail!(
+            "{} left: its directory {} could not be run in; hold it again from where it should run",
+            e.tag(),
+            e.run.dir
+        ),
+        State::Held => bail!(
+            "{} is held: it has not run, so there is nothing to retry",
+            e.tag()
+        ),
+        State::Running => bail!("{} is running: retry it once it has ended", e.tag()),
+        State::Cancelled => bail!(
+            "{} was cancelled before it ran: hold it again to run it",
+            e.tag()
+        ),
+        State::SetAside => bail!("{} was set aside: hold it again to run it", e.tag()),
+        alone => bail!("{} is {}", e.tag(), alone.alone_words()),
+    }
+    // The last attempt over first: a stopped run's starter, or its command's group, may still be
+    // stopping, and a second start beside it would run the command twice. Another host's claim
+    // is never judged over from here: its attempt is over only on its own `ended`.
+    let claim = super::drain::claim_of(&state, n);
+    let elsewhere = last_attempt_over(&e, claim.as_ref())?;
+    // Checked as a hold is: its window still set (a window a file not allowed sets is said below,
+    // once it is held again).
+    if !c.queue.windows.contains_key(&e.run.window) {
+        bail!(
+            "{} was held for the window {}, which is no longer set: nothing to hold it again for; hold it anew for a window there is",
+            e.tag(),
+            e.run.window
+        );
+    }
+    let max = c.queue.held_max_retries;
+    let tries = e.events.iter().filter(|ev| ev.event == "retried").count();
+    if tries >= usize::try_from(max).unwrap_or(usize::MAX) {
+        bail!(
+            "{} has been held again {tries} time(s), as many as [queue.held] max_retries ({max}) allows: hold it anew to run it once more",
+            e.tag()
+        );
+    }
+    super::hold_under(&state, super::config_here().as_deref())?;
+    let k = claim
+        .as_ref()
+        .and_then(|cl| cl.attempt)
+        .or_else(|| super::current_attempt(&e.events));
+    super::drain::claim_aside_under_lock(&state, n)?;
+    let mut more = serde_json::Map::new();
+    if let Some(k) = k {
+        more.insert("attempt".into(), k.into());
+    }
+    super::event_with(&state, n, "retried", clock.epoch(), by, more)?;
+    if let Some(h) = elsewhere {
+        eprintln!(
+            "lt: {} was started on {h}: retried on its `ended` alone; whether processes it started still live there cannot be seen from here",
+            e.tag()
+        );
+    }
+    println!(
+        "{} held again for the window {}: its next drain starts it (retry {} of {max})",
+        e.tag(),
+        e.run.window,
+        tries + 1
+    );
+    if let Some(f) = super::window_not_allowed(c, &e.run.window) {
+        eprintln!("lt: {}", super::not_allowed_words(&e.run.window, &f));
+    }
     Ok(())
 }
 

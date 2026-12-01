@@ -34,6 +34,17 @@ keeps are what a version number promises.
   lt's run. A run that leaves the queue without running (`lt queue leave`, or `max_wait` with
   `then = "fail"`) keeps a `left` line in the record; a held run's lines keep its number,
   window, how long it was held and what it is for.
+- **After a held run:** `lt queue retry N [--by NAME]` holds a run that ended (or was stopped)
+  again for its window's next drain, at most `[queue.held] max_retries` times (1 unless set, 0
+  to 10; a larger value from a file not allowed waits for `lt allow`), checked as a hold is, and
+  refused while its last start is not over; `lt queue cancel N --running [--by NAME]` stops a
+  held run that is going as a stop of `lt run` stops one, signals no process group but the one
+  its current start recorded, says it stopped only once nothing of it runs, and keeps who
+  stopped it; `lt queue held --remove-half N` removes a half-written run's directory. Each
+  start of a held run is numbered, and a late line of an earlier start never changes the state
+  of the one going. `lt doctor` says which runs are held for a window, when a window passed
+  with runs held and no drain, which runs are half written or left for good, and when a run
+  ended while processes of its command still run (reported, never killed).
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 
@@ -67,6 +78,10 @@ keeps are what a version number promises.
 
 ### Fixed
 
+- A process that had exited, and whose parent had not yet reaped it, was taken for one still
+  running wherever lt asks whether a process lives (a run in flight, a waiter in the queue, a
+  held run's starter, the leader of a run's process group) until its parent reaped it, which a
+  shell does only at its next prompt. It is now taken for ended, on Linux and macOS alike.
 - `docs/configuration.md` said a `[queues.NAME]` table takes `[queue]`'s groups too; it never
   did (lt refuses groups there and always has). The page now says that groups, windows and
   held runs are `[queue]`'s alone.

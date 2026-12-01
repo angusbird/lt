@@ -138,6 +138,8 @@ pub fn checks() -> Vec<&'static Check> {
         crate::timer::doctor::CHECKS,
         crate::shims::doctor::CHECKS,
         crate::queue::doctor::CHECKS,
+        #[cfg(feature = "held")]
+        crate::held::doctor::CHECKS,
         #[cfg(feature = "issues")]
         crate::issues::doctor::CHECKS,
         BUILD,

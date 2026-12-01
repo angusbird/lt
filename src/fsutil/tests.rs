@@ -266,3 +266,60 @@ fn a_directory_made_meanwhile_is_never_a_dangling_link() {
         wrong.first()
     );
 }
+
+/// Waits until the child `pid` has exited, without reaping it: it is then a zombie, which
+/// `kill(pid, 0)` still answers for until its parent reaps it.
+fn exited_not_reaped(pid: u32) {
+    // SAFETY: a zeroed siginfo_t is a valid value of a plain C struct.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: waitid writes the siginfo_t given; WNOWAIT leaves the child to be reaped.
+    let r = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            libc::id_t::from(pid),
+            &raw mut info,
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
+}
+
+/// A process that has exited and is not yet reaped (a zombie) is over: not alive, with no start,
+/// not the process it was, whatever `kill(pid, 0)` says of it. Its parent may reap it late (a
+/// shell at its next prompt, a drain at its next look).
+#[test]
+fn a_process_exited_and_not_yet_reaped_is_not_alive() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 0.2"])
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let start = process_started(pid);
+    assert!(start.is_some());
+    exited_not_reaped(pid);
+    assert!(!pid_alive(i64::from(pid)));
+    assert_eq!(process_started(pid), None);
+    assert!(!process_is(i64::from(pid), start));
+    child.wait().unwrap();
+}
+
+/// A group whose leader has exited and is not yet reaped, with another of it still running, is
+/// still the group it was: the zombie leader is gone, and the member left counts.
+#[test]
+fn a_group_whose_leader_is_a_zombie_lives_while_a_member_runs() {
+    use std::os::unix::process::CommandExt;
+    let mut leader = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 30 & sleep 0.3"])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let g = leader.id();
+    let start = process_started(g);
+    assert!(start.is_some());
+    exited_not_reaped(g);
+    let lives = group_lives(i64::from(g), start);
+    // SAFETY: KILL to the test's own group alone, the member it left.
+    unsafe { libc::kill(-libc::pid_t::try_from(g).unwrap(), libc::SIGKILL) };
+    leader.wait().unwrap();
+    assert!(lives, "its member still runs");
+}

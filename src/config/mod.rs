@@ -564,6 +564,7 @@ pub fn check_level(text: &str, at: &str) -> Result<()> {
     // A name's shape is no matter of trust: checked here, in the file as it is, before trust
     // holds anything back, so `lt allow` never accepts a file every later command refuses.
     queue::held_env(file.queue.held.env.as_deref().unwrap_or_default(), at)?;
+    queue::max_retries(file.queue.held.max_retries, at)?;
     // So is a class's: each checked as it says itself (what `beside` names is checked once the
     // levels are combined), so a class held back until `lt allow` is never allowed broken.
     for (name, c) in &file.queue.classes {

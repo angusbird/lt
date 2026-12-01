@@ -290,6 +290,7 @@ fn a_claim_in_the_way_refuses_another() {
         host: "h".into(),
         t: 0.0,
         by: "hand".into(),
+        attempt: None,
     };
     assert!(super::drain::take_claim(d.path(), 1, &claim(1)).unwrap());
     let first = std::fs::read_to_string(d.path().join("held/1/claim.json")).unwrap();
@@ -298,4 +299,70 @@ fn a_claim_in_the_way_refuses_another() {
         std::fs::read_to_string(d.path().join("held/1/claim.json")).unwrap(),
         first
     );
+}
+
+/// The fold reads a run's state from its latest attempt: an `ended`, `stopped` or `group` of an
+/// earlier attempt (below the latest `running`'s, or at or below one a `retried` or a `left`
+/// that holds it again closed) is history, however late it lands. A line with no attempt (one
+/// written before attempts were numbered) counts as current.
+#[test]
+fn a_late_line_of_an_earlier_attempt_is_history() {
+    let ev = |name: &str, attempt: Option<u64>, why: Option<&str>| {
+        let mut more = serde_json::Map::new();
+        if let Some(k) = attempt {
+            more.insert("attempt".into(), k.into());
+        }
+        if let Some(w) = why {
+            more.insert("why".into(), w.into());
+        }
+        Event {
+            event: name.into(),
+            t: 0.0,
+            by: None,
+            more,
+        }
+    };
+    let retried_and_going = [
+        ev("held", None, None),
+        ev("running", Some(1), None),
+        ev("stopped", Some(1), None),
+        ev("retried", Some(1), None),
+        ev("running", Some(2), None),
+    ];
+    for late in ["ended", "stopped"] {
+        let mut h = retried_and_going.to_vec();
+        h.push(ev(late, Some(1), None));
+        assert_eq!(
+            super::state_of(&h),
+            State::Running,
+            "a late {late} of attempt 1"
+        );
+    }
+    // Retried and not yet started again: the first attempt's late `ended` leaves it held.
+    let s = super::state_of(&[
+        ev("held", None, None),
+        ev("running", Some(1), None),
+        ev("stopped", Some(1), None),
+        ev("retried", Some(1), None),
+        ev("ended", Some(1), None),
+    ]);
+    assert_eq!(s, State::Held);
+    // An attempt that failed before its command closed it: a later line of it is history.
+    let s = super::state_of(&[
+        ev("held", None, None),
+        ev("left", Some(1), Some("failed")),
+        ev("running", Some(2), None),
+        ev("left", Some(1), Some("failed")),
+    ]);
+    assert_eq!(s, State::Running);
+    // The current attempt's own lines count, and so does a line with no attempt.
+    let mut h = retried_and_going.to_vec();
+    h.push(ev("ended", Some(2), None));
+    assert_eq!(super::state_of(&h), State::Ended);
+    let s = super::state_of(&[
+        ev("held", None, None),
+        ev("running", None, None),
+        ev("ended", None, None),
+    ]);
+    assert_eq!(s, State::Ended);
 }

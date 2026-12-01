@@ -110,6 +110,10 @@ pub const CHECKS: &[Check] = &[
                 "a run gone whose command's processes still run (an lt killed outright)",
                 "kill -TERM -GROUP, as the finding names it",
             ),
+            (
+                "a run that ended in the last day while processes of its command still run (said, as it may be meant: a server it started)",
+                "kill -TERM -GROUP, as the finding names it, once they are not wanted",
+            ),
         ],
         slow: false,
         network: false,
@@ -409,6 +413,33 @@ fn runs(ctx: &Ctx) -> Vec<Finding> {
                     .fix(format!("kill -TERM -{g}")),
                 );
             }
+        }
+    }
+    // A run that ended while what its command started still runs (a daemon it left, a build's
+    // server, often by design): said, never killed, for the runs ended in the last day.
+    let groups = t.groups();
+    let ended: Vec<(String, String, f64)> = t
+        .records()
+        .iter()
+        .filter_map(|r| Some((r.id.clone()?, r.kind.clone().unwrap_or_default(), r.t1?)))
+        .filter(|(_, _, t1)| now - t1 < 86400.0)
+        .collect();
+    for (rid, kind, t1) in ended {
+        let Some(&(g, g0)) = groups.get(&rid) else {
+            continue;
+        };
+        if crate::fsutil::group_lives(g, g0) {
+            out.push(
+                Finding::info(
+                    id,
+                    format!(
+                        "the run {} ended at {}, and processes of its command still run (process group {g}): left as they are, as a server it started may be meant to; lt kills nothing of its own accord",
+                        super::gone::short_kind(&kind, 40),
+                        t.clock.show(t1, None)
+                    ),
+                )
+                .fix(format!("kill -TERM -{g}, once they are not wanted")),
+            );
         }
     }
     let newest = t

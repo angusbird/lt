@@ -50,6 +50,7 @@ a key in no row applies at once:
 | config | `queue.windows.NAME.at_once` | it changes what a farther level set, of a `queue.windows.NAME` a farther level sets | changes when a farther level's window starts held runs, or how many at once |
 | config | `queue.held.enabled` | it is `true` | turns held runs back on where a farther level turned them off |
 | config | `queue.held.env` | always | writes the values of the variables it names to disk with each run held |
+| config | `queue.held.max_retries` | it is larger than a farther level's, else the built-in | lets an ended run be held again more times than a farther level does |
 | config | `queue.group` | it changes what a farther level set, of a `queue.groups` a farther level sets | puts runs in another group than a farther level does |
 | config | `{queue}.classes.NAME.KEY` | always | sets a class of the queue: which runs wait together, and how many go at once |
 | config | `queue.groups.NAME.exempt` | it is `true` | lets a group's runs never wait |

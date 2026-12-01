@@ -25,6 +25,7 @@
 //! each run's directory and `run.json` are the user's alone (0700, 0600).
 
 pub mod commands;
+pub mod doctor;
 pub mod drain;
 pub mod plan;
 #[cfg(test)]
@@ -210,36 +211,156 @@ impl Entry {
     pub fn tag(&self) -> String {
         format!("#{}", self.run.id)
     }
+
+    /// When it was last held: its newest `held` or `retried` (a retry holds it anew), else when
+    /// it was added.
+    pub fn held_since(&self) -> f64 {
+        self.events
+            .iter()
+            .rev()
+            .find(|e| e.event == "held" || e.event == "retried")
+            .map_or(self.run.added, |e| e.t)
+    }
+}
+
+/// The lines an attempt's starter, or a `cancel --running` of it, writes: each carries the
+/// attempt's number, and one of an earlier attempt is history (see [`state_of`]).
+const OF_AN_ATTEMPT: &[&str] = &["running", "group", "ended", "stopped", "left"];
+
+/// The attempt a line belongs to (`attempt`), where it says one.
+pub fn attempt_of(e: &Event) -> Option<u64> {
+    e.more.get("attempt").and_then(serde_json::Value::as_u64)
+}
+
+/// Whether a `left` keeps the run held (its reason is in [`AGAIN`]).
+fn left_again(e: &Event) -> bool {
+    e.event == "left"
+        && e.more
+            .get("why")
+            .and_then(|w| w.as_str())
+            .is_some_and(|w| AGAIN.contains(&w))
 }
 
 /// The state's events folded: the last wins. An event this lt does not know (a later one's)
-/// makes it [`State::Unknown`], so this lt leaves the run alone. `retried` holds it again;
+/// makes it [`State::Unknown`], so this lt leaves the run alone. `stopped` (written by `cancel
+/// --running` before it signals) stays over the `ended` its starter writes after; `retried` holds it again;
 /// `left` with a reason in [`AGAIN`] keeps it held; `group` (its command's process group, after
 /// `running`) changes nothing.
+///
+/// **Each start is an attempt** (its claim's number, from 1), and the state is its latest
+/// attempt's: a line an attempt writes (`running`, `group`, `ended`, `stopped`, `left`) whose number is below the latest
+/// `running`'s, or at or below one a `retried` or a `left` that holds the run again has closed,
+/// is history, however late it lands (a stopped starter's `ended` after a retry). A line with no
+/// number (written before attempts were numbered) counts as current. A `stopped` after its own
+/// attempt's `ended` is history too: the run had ended before the stop was written (a cancel
+/// racing the run's own end).
 pub fn state_of(events: &[Event]) -> State {
     let mut s = State::Held;
+    let (mut latest, mut closed) = (0, 0);
+    let mut ended: Option<u64> = None;
     for e in events {
+        let k = attempt_of(e);
+        if let Some(k) = k
+            && OF_AN_ATTEMPT.contains(&e.event.as_str())
+        {
+            if e.event == "running" {
+                latest = latest.max(k);
+            }
+            if k < latest || k <= closed || (e.event == "stopped" && ended == Some(k)) {
+                continue;
+            }
+            if e.event == "ended" {
+                ended = Some(k);
+            }
+        }
         s = match e.event.as_str() {
             "held" | "retried" => State::Held,
             "cancelled" => State::Cancelled,
             "running" => State::Running,
+            // Its exit, kept: a run stopped by a person stays stopped.
+            "ended" if s == State::Stopped => State::Stopped,
             "ended" => State::Ended,
             "stopped" => State::Stopped,
-            "left"
-                if e.more
-                    .get("why")
-                    .and_then(|w| w.as_str())
-                    .is_some_and(|w| AGAIN.contains(&w)) =>
-            {
-                State::Held
-            }
+            "left" if left_again(e) => State::Held,
             "group" => s,
             "left" => State::Left,
             "set-aside" => State::SetAside,
             other => State::Unknown(other.to_string()),
         };
+        if (e.event == "retried" || left_again(e))
+            && let Some(k) = k
+        {
+            closed = closed.max(k);
+        }
     }
     s
+}
+
+/// The latest attempt's `running`: its place in the history and its number (None: a line
+/// written before attempts were numbered). None where no attempt has started.
+fn latest_running(events: &[Event]) -> Option<(usize, Option<u64>)> {
+    let mut out: Option<(usize, Option<u64>)> = None;
+    for (i, e) in events.iter().enumerate() {
+        if e.event == "running" && out.is_none_or(|(_, k)| attempt_of(e) >= k) {
+            out = Some((i, attempt_of(e)));
+        }
+    }
+    out
+}
+
+/// The lines the attempt `k` wrote (its starter's, and a stop's of it), in order; every line an
+/// attempt writes where `k` is None (a claim made before attempts were numbered).
+pub fn attempt_lines(events: &[Event], k: Option<u64>) -> Vec<&Event> {
+    events
+        .iter()
+        .filter(|e| OF_AN_ATTEMPT.contains(&e.event.as_str()))
+        .filter(|e| k.is_none() || attempt_of(e) == k)
+        .collect()
+}
+
+/// The number of the latest attempt started, where it has one.
+pub fn current_attempt(events: &[Event]) -> Option<u64> {
+    latest_running(events).and_then(|(_, k)| k)
+}
+
+/// Whether the latest attempt's own `ended` is in the history: its starter's word that its
+/// command is over.
+pub fn current_ended(events: &[Event]) -> bool {
+    latest_running(events).is_some_and(|(i, k)| {
+        events[i..]
+            .iter()
+            .any(|e| e.event == "ended" && attempt_of(e) == k)
+    })
+}
+
+/// The process group the latest attempt's command ran in, as its starter recorded it: the
+/// newest `group` line after that attempt's `running`, of the same attempt; its id and its
+/// leader's start where recorded. None where the attempt recorded none (a start by hand in a
+/// terminal's foreground has no group of its own), whatever an earlier attempt recorded.
+pub fn current_group(events: &[Event]) -> Option<(i64, Option<u64>)> {
+    let (i, k) = latest_running(events)?;
+    events[i..]
+        .iter()
+        .rev()
+        .find(|e| e.event == "group" && attempt_of(e) == k)
+        .and_then(|g| {
+            let pgid = g.more.get("pgid").and_then(serde_json::Value::as_i64)?;
+            Some((
+                pgid,
+                g.more.get("pgid_start").and_then(serde_json::Value::as_u64),
+            ))
+        })
+}
+
+/// Whether a recorded group is provably the run's and still there: its leader's start recorded
+/// (a line without it is never taken for the run's), and the group living with that leader, or
+/// with its leader gone and others of it left (an id in use as a group's is never given to a
+/// new process).
+pub fn group_provable(group: Option<(i64, Option<u64>)>) -> Option<i64> {
+    match group {
+        Some((g, Some(g0))) if g > 1 && fsutil::group_lives(g, Some(g0)) => Some(g),
+        _ => None,
+    }
 }
 
 /// The held runs' directory in the checkout's state.

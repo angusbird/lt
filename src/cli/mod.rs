@@ -353,12 +353,13 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                         | QueueCmd::Held { .. }
                         | QueueCmd::Show { .. }
                         | QueueCmd::Cancel { .. }
+                        | QueueCmd::Retry { .. }
                         | QueueCmd::Drain { .. }
                         | QueueCmd::Log { .. }
                 )
             {
                 crate::bail!(
-                    "--queue NAME is no word of hold, held, show, cancel, drain or log: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
+                    "--queue NAME is no word of hold, held, show, cancel, retry, drain or log: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
                 );
             }
             let c = config::load(false)?;
@@ -420,9 +421,16 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     crate::held::commands::cmd_hold(&c, &h, json)?;
                 }
                 #[cfg(feature = "held")]
-                QueueCmd::Held { window } => {
+                QueueCmd::Held {
+                    window,
+                    remove_half,
+                } => {
                     let c = config::load(true)?;
-                    crate::held::commands::cmd_held(&c, window.as_deref(), json)?;
+                    if let Some(n) = remove_half {
+                        crate::held::commands::cmd_remove_half(&c, &n)?;
+                    } else {
+                        crate::held::commands::cmd_held(&c, window.as_deref(), json)?;
+                    }
                 }
                 #[cfg(feature = "held")]
                 QueueCmd::Show { id } => {
@@ -430,9 +438,25 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     crate::held::commands::cmd_show(&c, &id, json)?;
                 }
                 #[cfg(feature = "held")]
-                QueueCmd::Cancel { id, by, force } => {
+                QueueCmd::Cancel {
+                    id,
+                    by,
+                    force,
+                    running,
+                } => {
                     let c = config::load(true)?;
-                    crate::held::commands::cmd_cancel(&c, &id, by.as_deref(), force)?;
+                    return crate::held::commands::cmd_cancel(
+                        &c,
+                        &id,
+                        by.as_deref(),
+                        force,
+                        running,
+                    );
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Retry { id, by } => {
+                    let c = config::load(true)?;
+                    crate::held::commands::cmd_retry(&c, &id, by.as_deref())?;
                 }
                 #[cfg(feature = "held")]
                 QueueCmd::Drain { window } => {
@@ -449,6 +473,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                 | QueueCmd::Held { .. }
                 | QueueCmd::Show { .. }
                 | QueueCmd::Cancel { .. }
+                | QueueCmd::Retry { .. }
                 | QueueCmd::Drain { .. }
                 | QueueCmd::Log { .. } => crate::bail!("{}", args::NO_HELD),
             }

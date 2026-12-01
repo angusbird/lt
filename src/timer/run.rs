@@ -403,11 +403,19 @@ fn classes_not_yet_said(c: &crate::config::Config) -> bool {
     true
 }
 
+/// Whether a group may be signalled by `sweep`: never 1 or less (`kill(-1, ...)` reaches every
+/// process the user has; 0, this process's own group) and never lt's own. lt's own callers pass
+/// the group lt made for its child (the child's own pid), so never one of those; a caller with a
+/// group read from a file is held to it all the same.
+pub(crate) fn sweepable(group: i32) -> bool {
+    // SAFETY: getpgrp only reads this process's group.
+    group > 1 && group != unsafe { libc::getpgrp() }
+}
+
 /// After a stop: what is left of the command's group is stopped too, a SIGTERM
 /// and then, past `grace` seconds, a SIGKILL. Never lt's own group, and only the group lt made.
-fn sweep(group: i32, grace: f64) {
-    // SAFETY: getpgrp only reads this process's group.
-    if group <= 0 || group == unsafe { libc::getpgrp() } {
+pub(crate) fn sweep(group: i32, grace: f64) {
+    if !sweepable(group) {
         return;
     }
     // SAFETY: kill with signal 0 sends nothing; it only asks whether any of the group is there.

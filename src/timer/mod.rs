@@ -72,6 +72,8 @@ pub use commands::{
 pub use estimate::{Plan, Speech};
 pub(crate) use run::loadavg;
 use run::machine_spec;
+#[cfg(feature = "held")]
+pub(crate) use run::sweep;
 pub use run::{run_bare, run_bare_with};
 pub use tree::Node;
 use tree::{expect, median, paths_of, round1, round2, speed};

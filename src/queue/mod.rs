@@ -174,6 +174,8 @@ pub struct Queues {
     pub held_env: Vec<String>,
     /// What is said of classes held back until `lt allow` (`levels::classes_held`), where any are.
     pub classes_held: Option<String>,
+    /// `[queue.held] max_retries`: how many times an ended run may be held again.
+    pub held_max_retries: u32,
 }
 
 /// The group a run is in: the flag's or its shim's, else `LINEAR_TIME_GROUP`, else the

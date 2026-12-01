@@ -525,3 +525,49 @@ fn a_warning_alone_ends_0_and_1_only_when_strict() {
     );
     assert_eq!(code, 2);
 }
+
+/// A run that ended while processes of its command still run (a daemon it left, a build server,
+/// often by design) is said by `data.runs` as an info, with the group to stop, and never killed.
+#[test]
+fn a_run_ended_with_its_group_still_living_is_reported_not_killed() {
+    let p = project("");
+    p.ok(&[
+        "run",
+        "leaves",
+        "--",
+        "sh",
+        "-c",
+        "sh -c 'echo $$ > left; i=0; while [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done' >/dev/null 2>&1 & exit 0",
+    ]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let left = loop {
+        let s = std::fs::read_to_string(p.path().join("left")).unwrap_or_default();
+        if !s.trim().is_empty() {
+            break s.trim().to_string();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the process it left never wrote"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    };
+    let left = left.as_str();
+    let (_, f) = found(&p, &[], &[]);
+    let alive = || {
+        p.program("kill")
+            .args(["-0", left])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    assert!(alive(), "doctor kills nothing");
+    let _ = p.program("kill").args([left]).status();
+    assert!(
+        f.iter().any(|x| x["id"] == "data.runs"
+            && x["status"] == "info"
+            && x["what"]
+                .as_str()
+                .is_some_and(|w| w.contains("leaves") && w.contains("ended"))),
+        "{f:?}"
+    );
+}

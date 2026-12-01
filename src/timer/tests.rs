@@ -217,3 +217,16 @@ fn moving_average_weighs_the_newest_a_quarter() {
     let n = &t.c["kind"].c["x"];
     assert!((n.ema - 15.0).abs() < 1e-9, "{}", n.ema);
 }
+
+/// A group `sweep` may signal: one lt made, never 1 or less (`kill(-1, ...)` would reach every
+/// process the user has) and never lt's own. Asked of a pure guard, so no test signals anything.
+#[test]
+fn sweep_never_signals_a_group_of_one_or_less_nor_its_own() {
+    for g in [-5, 0, 1] {
+        assert!(!super::run::sweepable(g), "{g}");
+    }
+    // SAFETY: getpgrp only reads this process's group.
+    let own = unsafe { libc::getpgrp() };
+    assert!(!super::run::sweepable(own));
+    assert!(super::run::sweepable(own + 100_000));
+}

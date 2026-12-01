@@ -1586,3 +1586,1016 @@ fn a_configuration_named_by_a_path_not_utf8_fails_plainly() {
     }
     assert_eq!(trace(&p), Vec::<String>::new());
 }
+/// A drain's runs are classed as every run is: a class a project's file sets classes none of
+/// them until the file is allowed (the one rule for classes). A never-allowed file adds a class
+/// with a large `at_once` for the held kind; the drained run does not go in it.
+#[test]
+fn a_class_from_a_file_not_allowed_classes_no_drained_run() {
+    let p = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[queue.classes.many]\nkinds = [\"ci\"]\nat_once = 8\n",
+    ));
+    for _ in 0..5 {
+        p.made_up(MadeUp::kind("ci", 1.0));
+    }
+    let user = p.path().join(".user-config/linear-time");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        user.join("config.toml"),
+        "[queue.windows.night]\nfrom = \"00:05\"\nuntil = \"08:30\"\nend_by = \"09:00\"\n",
+    )
+    .unwrap();
+    hold(&p, "x", &traced("x"));
+    let o = at(&p, IN_NIGHT, &["queue", "drain", "--window", "night"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let run = p
+        .lines("runs")
+        .into_iter()
+        .find(|l| l["held"] == 1)
+        .expect("#1's run line");
+    assert_ne!(run["class"], "many", "{run}");
+}
+
+/// `retry`: an ended run held again, its claim set aside and kept, `retried` by who asked; it
+/// runs again at the next drain. Past `[queue.held] max_retries` (1 unless set) it is refused,
+/// naming the bound, and nothing is written. A run still held, or one that can never run where
+/// it was held (`left` as outside or gone), is refused, saying what to do instead.
+#[test]
+fn retry_holds_an_ended_run_again_within_its_bound() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    hold(&p, "y", &traced("y"));
+    let o = p.run(&["queue", "retry", "2"], None);
+    assert_ne!(o.code, 0);
+    assert!(o.stderr.contains("#2 is held"), "{}", o.stderr);
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let said = p.ok(&["queue", "retry", "1", "--by", "ana"]);
+    assert!(said.contains("#1 held again"), "{said}");
+    let last = last_event(&p, 1);
+    assert_eq!(
+        (&last["event"], &last["by"]),
+        (&"retried".into(), &"ana".into())
+    );
+    assert!(!claim(&p, 1).exists(), "the claim set aside");
+    assert!(p.state_dir().join("held/1/claims/1.json").is_file());
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(
+        trace(&p),
+        [
+            "x began", "x ended", "y began", "y ended", "x began", "x ended"
+        ]
+    );
+    // Each attempt's lines carry its number, the claim the number it will be set aside as, and
+    // `retried` the number it closes.
+    let numbered: Vec<(String, serde_json::Value)> = events(&p, 1)
+        .into_iter()
+        .filter(|e| e["event"] != "held")
+        .map(|e| {
+            (
+                e["event"].as_str().unwrap().to_string(),
+                e["attempt"].clone(),
+            )
+        })
+        .collect();
+    let want: Vec<(String, serde_json::Value)> = [
+        ("running", 1),
+        ("group", 1),
+        ("ended", 1),
+        ("retried", 1),
+        ("running", 2),
+        ("group", 2),
+        ("ended", 2),
+    ]
+    .into_iter()
+    .map(|(e, k)| (e.to_string(), k.into()))
+    .collect();
+    assert_eq!(numbered, want);
+    let attempt = |path: std::path::PathBuf| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(path).unwrap()).unwrap()
+            ["attempt"]
+            .clone()
+    };
+    assert_eq!(attempt(p.state_dir().join("held/1/claims/1.json")), 1);
+    assert_eq!(attempt(claim(&p, 1)), 2);
+    let before = events(&p, 1).len();
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_ne!(o.code, 0);
+    assert!(o.stderr.contains("max_retries"), "{}", o.stderr);
+    assert_eq!(events(&p, 1).len(), before, "a refusal writes nothing");
+    assert!(claim(&p, 1).exists());
+}
+
+/// `max_retries` is a number from 0 to 10; a larger one than is in force without it, from a
+/// file not allowed, is held back until `lt allow`.
+#[test]
+fn max_retries_is_bounded_and_held_back_where_larger() {
+    let p = Project::new(Some(&format!("{NIGHT}[queue.held]\nmax_retries = 11\n")));
+    let o = p.run(&["config"], None);
+    assert_ne!(o.code, 0);
+    assert!(o.stderr.contains("max_retries"), "{}", o.stderr);
+    let p = Project::new(Some(&format!("{NIGHT}[queue.held]\nmax_retries = 3\n")));
+    let out = p.ok(&["config"]);
+    assert!(
+        out.contains("held back until `lt allow`: queue.held.max_retries = 3"),
+        "{out}"
+    );
+    p.ok(&["allow", "--yes"]);
+    let out = p.ok(&["config"]);
+    assert!(
+        !out.contains("queue.held.max_retries"),
+        "allowed, it applies: {out}"
+    );
+}
+
+/// A run left for good (its directory gone) is not retried: it is held again from where it
+/// should run.
+#[test]
+fn a_run_left_for_good_is_not_retried() {
+    let p = held_in_sub();
+    std::fs::remove_dir_all(p.path().join("sub")).unwrap();
+    at(&p, IN_NIGHT, &["queue", "drain"]);
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_ne!(o.code, 0);
+    assert!(o.stderr.contains("hold it again"), "{}", o.stderr);
+}
+
+/// Retrying is holding again: under another configuration than the one runs still held were
+/// held under it is refused, naming both; with none still held it goes, and the record is
+/// rewritten to its own.
+#[test]
+fn retry_under_another_configuration_is_checked_as_a_hold() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    at(&p, IN_NIGHT, &["queue", "drain"]);
+    hold(&p, "y", &traced("y"));
+    let file = p.path().join("linear-time.toml").display().to_string();
+    let retry = |p: &Project| {
+        finish(
+            p.command(&["queue", "retry", "1"])
+                .env("LINEAR_TIME_CONFIG", &file)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let o = retry(&p);
+    assert_ne!(o.code, 0);
+    assert!(
+        o.stderr.contains("LINEAR_TIME_CONFIG unset") && o.stderr.contains(&file),
+        "{}",
+        o.stderr
+    );
+    p.ok(&["queue", "cancel", "2"]);
+    let o = retry(&p);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let record = std::fs::read_to_string(p.state_dir().join("held/config.json")).unwrap();
+    assert!(record.contains(&file), "{record}");
+}
+
+/// A process of the test's own, by its id, still there (`kill -0`).
+fn alive(p: &Project, pid: &str) -> bool {
+    p.program("kill")
+        .args(["-0", pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A line that leaves a grandchild ignoring TERM (its id in `grandchild`; two minutes at most,
+/// so a test that fails leaves nothing going), writes `began`, and waits for it.
+const STUBBORN: &str = "sh -c 'trap \"\" TERM; echo $$ > grandchild; i=0; while [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done' & echo began >> trace; wait";
+
+/// `cancel --running` stops a held run that is going, its whole group, a grandchild that
+/// ignores TERM included (KILL after `stop_grace`), and keeps `stopped` by who asked, which a
+/// later `ended` does not undo; the drain says it was stopped, and it is no failure of the
+/// drain's. A plain `cancel` of a run going refuses, naming `cancel --running`.
+#[test]
+fn cancel_running_stops_the_whole_group_and_keeps_who_stopped_it() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", STUBBORN);
+    let drain = spawn(&p, IN_NIGHT, &["queue", "drain"]);
+    until("the grandchild going", || {
+        std::fs::read_to_string(p.path().join("grandchild")).is_ok_and(|s| !s.trim().is_empty())
+            && events(&p, 1).iter().any(|e| e["event"] == "group")
+    });
+    let pid = std::fs::read_to_string(p.path().join("grandchild")).unwrap();
+    let o = p.run(&["queue", "cancel", "1"], None);
+    assert_ne!(o.code, 0);
+    assert!(
+        o.stderr.contains("lt queue cancel 1 --running"),
+        "{}",
+        o.stderr
+    );
+    let o = at(
+        &p,
+        IN_NIGHT,
+        &["queue", "cancel", "1", "--running", "--by", "ana"],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("#1 stopped"), "{}", o.stdout);
+    until("the grandchild gone", || !alive(&p, &pid));
+    let o = finish(drain);
+    assert_eq!(
+        o.code, 0,
+        "a run stopped by a person is no failure: {}",
+        o.stdout
+    );
+    assert!(o.stdout.contains("#1 stopped by ana"), "{}", o.stdout);
+    let stopped: Vec<_> = events(&p, 1)
+        .into_iter()
+        .filter(|e| e["event"] == "stopped")
+        .collect();
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(stopped[0]["by"], "ana");
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: stopped"));
+}
+
+/// A run whose starter is gone while its group still runs is stopped by `cancel --running`
+/// itself (TERM, then KILL after `stop_grace`); one claimed on another host is not stopped
+/// from this one, and it says so; one not going is refused, naming plain `cancel`.
+#[test]
+fn cancel_running_without_its_starter_and_on_another_host() {
+    use std::os::unix::process::CommandExt;
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", &traced("x"));
+    hold(&p, "y", &traced("y"));
+    hold(&p, "z", &traced("z"));
+    let o = p.run(&["queue", "cancel", "3", "--running"], None);
+    assert_ne!(o.code, 0);
+    assert!(o.stderr.contains("lt queue cancel 3"), "{}", o.stderr);
+    let mut gone = p.program("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    let mut group = p
+        .program("sh")
+        .args([
+            "-c",
+            "trap '' TERM; i=0; while [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done",
+        ])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let pgid = group.id();
+    let start = linear_time::fsutil::process_started(pgid);
+    let here = linear_time::fsutil::hostname();
+    for (n, host) in [(1, here.as_str()), (2, "another-host")] {
+        std::fs::write(
+            claim(&p, n),
+            serde_json::json!({"pid": dead, "pid_start": 1, "host": host, "t": 1_930_384_900.0, "by": "drain:night"}).to_string(),
+        )
+        .unwrap();
+        append_event(
+            &p,
+            n,
+            &serde_json::json!({"event": "running", "t": 1_930_384_900.0, "pid": dead}),
+        );
+        append_event(
+            &p,
+            n,
+            &serde_json::json!({"event": "group", "t": 1_930_384_900.0, "pgid": pgid, "pgid_start": start}),
+        );
+    }
+    let o = p.run(&["queue", "cancel", "2", "--running"], None);
+    assert_ne!(o.code, 0);
+    assert!(o.stderr.contains("another-host"), "{}", o.stderr);
+    assert!(
+        group.try_wait().unwrap().is_none(),
+        "nothing stopped from here"
+    );
+    // Reaped as it ends, as a process whose parent is gone is: a test's child left unreaped
+    // would still be there to the look `cancel` takes after.
+    let reaper = std::thread::spawn(move || group.wait());
+    let o = p.run(&["queue", "cancel", "1", "--running", "--by", "ana"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    reaper.join().unwrap().unwrap();
+    assert_eq!(last_event(&p, 1)["event"], "stopped");
+}
+
+/// A file's times set long past (`touch -t`, as old as 2020): older than any hour.
+fn age(p: &Project, path: &std::path::Path) {
+    let ok = p
+        .program("touch")
+        .args(["-t", "202001010000"])
+        .arg(path)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+}
+
+/// The findings of `lt doctor --json` with this id.
+fn doctor_says(p: &Project, now: &str, id: &str) -> Vec<serde_json::Value> {
+    let o = at(p, now, &["doctor", "--json"]);
+    let all: serde_json::Value =
+        serde_json::from_str(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}{}", o.stdout, o.stderr));
+    all.as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["id"] == id)
+        .cloned()
+        .collect()
+}
+
+/// `held --remove-half N` removes a half-written run's directory (no `run.json`) older than an
+/// hour, by its full path, and says what it removed; one younger, or one with a `run.json`, it
+/// refuses. Doctor names the old one, with that command as the fix.
+#[test]
+fn a_half_written_run_is_named_by_doctor_and_removed_by_remove_half() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let half = p.state_dir().join("held/7");
+    std::fs::create_dir(&half).unwrap();
+    let o = p.run(&["queue", "held", "--remove-half", "7"], None);
+    assert_ne!(o.code, 0, "younger than an hour: {}", o.stdout);
+    assert!(o.stderr.contains("an hour"), "{}", o.stderr);
+    assert!(half.is_dir());
+    age(&p, &half);
+    let f = doctor_says(&p, IN_NIGHT, "held.windows");
+    assert!(
+        f.iter().any(|f| f["fix"]
+            .as_str()
+            .is_some_and(|x| x.contains("lt queue held --remove-half 7"))),
+        "{f:?}"
+    );
+    let o = p.run(&["queue", "held", "--remove-half", "1"], None);
+    assert_ne!(o.code, 0);
+    assert!(o.stderr.contains("run.json"), "{}", o.stderr);
+    assert!(p.state_dir().join("held/1/run.json").is_file());
+    let said = p.ok(&["queue", "held", "--remove-half", "7"]);
+    assert!(said.contains(&half.display().to_string()), "{said}");
+    assert!(!half.exists());
+}
+
+/// `lt doctor` says which runs are held, and that `lt queue drain` inside their window starts
+/// them (an info: nothing is wrong yet); when a window passed with runs held and no drain, it
+/// warns, until a drain has kept them left for that opening. It names no command this lt does
+/// not have.
+#[test]
+fn doctor_says_which_runs_are_held_and_when_a_window_passed() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let f = doctor_says(&p, IN_NIGHT, "held.windows");
+    assert!(
+        f.iter().any(|f| f["status"] == "info"
+            && f["what"]
+                .as_str()
+                .is_some_and(|x| x.contains("1 run(s) held") && x.contains("lt queue drain"))),
+        "{f:?}"
+    );
+    assert!(!f.iter().any(|f| f["status"] == "warn"), "{f:?}");
+    let f = doctor_says(&p, PAST_UNTIL, "held.windows");
+    assert!(
+        f.iter().any(|f| f["status"] == "warn"
+            && f["what"]
+                .as_str()
+                .is_some_and(|x| x.contains("night") && x.contains("passed"))),
+        "{f:?}"
+    );
+    let all = format!("{f:?}");
+    assert!(
+        !all.contains("--wait") && !all.contains("--print-unit"),
+        "{all}"
+    );
+    at(&p, PAST_UNTIL, &["queue", "drain"]);
+    let f = doctor_says(&p, PAST_UNTIL, "held.windows");
+    assert!(
+        !f.iter()
+            .any(|f| f["what"].as_str().is_some_and(|x| x.contains("passed"))),
+        "{f:?}"
+    );
+}
+
+/// How long a run was held is counted from when it was last held: a run drained in the night and
+/// retried in the morning was not held through that night's opening. Doctor does not say that
+/// window passed with it held, a drain after the window keeps no `left` for that opening, and
+/// the record's `held_minutes` at its next start counts from the retry.
+#[test]
+fn a_retried_run_counts_as_held_from_its_retry() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let o = at(&p, PAST_UNTIL, &["queue", "retry", "1"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let f = doctor_says(&p, PAST_UNTIL, "held.windows");
+    assert!(
+        !f.iter()
+            .any(|f| f["what"].as_str().is_some_and(|x| x.contains("passed"))),
+        "{f:?}"
+    );
+    at(&p, PAST_UNTIL, &["queue", "drain"]);
+    assert!(
+        !events(&p, 1).iter().any(|e| e["event"] == "left"),
+        "{:?}",
+        events(&p, 1)
+    );
+    assert!(left_lines(&p).is_empty(), "{:?}", left_lines(&p));
+    let o = at(&p, NEXT_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let runs: Vec<_> = p
+        .lines("runs")
+        .into_iter()
+        .filter(|l| l["held"] == 1)
+        .collect();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(runs[1]["held_minutes"].as_f64(), Some(910.0), "{}", runs[1]);
+}
+
+/// Doctor names a run that left for good (its directory gone), so it is not taken for held.
+#[test]
+fn doctor_names_a_run_left_for_good() {
+    let p = held_in_sub();
+    std::fs::remove_dir_all(p.path().join("sub")).unwrap();
+    at(&p, IN_NIGHT, &["queue", "drain"]);
+    let f = doctor_says(&p, IN_NIGHT, "held.windows");
+    assert!(
+        f.iter().any(|f| f["what"]
+            .as_str()
+            .is_some_and(|x| x.contains("#1") && x.contains("gone"))),
+        "{f:?}"
+    );
+    assert!(
+        f.iter().any(|f| f["status"] == "ok"),
+        "an info leaves the check's ok: {f:?}"
+    );
+    // A day on, `lt queue show` alone says it.
+    let f = doctor_says(&p, "2031-03-06T01:00:00Z", "held.windows");
+    assert!(
+        !f.iter()
+            .any(|f| f["what"].as_str().is_some_and(|x| x.contains("#1"))),
+        "{f:?}"
+    );
+}
+
+/// A process of the test's own (`sh` looping two minutes at most), in a group of its own where
+/// `own_group`, ignoring TERM where `stubborn`: its pid and when it started.
+fn living(p: &Project, own_group: bool, stubborn: bool) -> (Child, u32, Option<u64>) {
+    use std::os::unix::process::CommandExt;
+    let line = format!(
+        "{}i=0; while [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done",
+        if stubborn { "trap '' TERM; " } else { "" }
+    );
+    let mut c = p.program("sh");
+    c.args(["-c", &line]);
+    if own_group {
+        c.process_group(0);
+    }
+    let child = c.spawn().unwrap();
+    let pid = child.id();
+    (child, pid, linear_time::fsutil::process_started(pid))
+}
+
+/// A test's process group ended whole (KILL to the group, its leader reaped) and waited out
+/// until none of it is left: a `sleep` its `sh` started outlives the `sh` a moment.
+fn end_group(p: &Project, mut leader: Child, g: u32) {
+    let _ = p
+        .program("kill")
+        .args(["-KILL", "--", &format!("-{g}")])
+        .stderr(Stdio::null())
+        .status();
+    let _ = leader.wait();
+    until("the group gone", || {
+        !p.program("kill")
+            .args(["-0", "--", &format!("-{g}")])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+}
+
+/// `#n` going: its claim made by `pid` (started at `start`) on this host, `running` written, and
+/// `group` where given.
+fn going(p: &Project, n: u32, pid: u32, start: Option<u64>, group: Option<(u32, u64)>) {
+    going_as(p, n, 1, pid, start, group);
+}
+
+/// As `going`, as the attempt `k`: its claim and its lines carry the number.
+fn going_as(p: &Project, n: u32, k: u64, pid: u32, start: Option<u64>, group: Option<(u32, u64)>) {
+    std::fs::write(
+        claim(p, n),
+        serde_json::json!({"pid": pid, "pid_start": start, "host": linear_time::fsutil::hostname(), "t": 1_930_384_900.0, "by": "drain:night", "attempt": k}).to_string(),
+    )
+    .unwrap();
+    append_event(
+        p,
+        n,
+        &serde_json::json!({"event": "running", "t": 1_930_384_900.0, "pid": pid, "attempt": k}),
+    );
+    if let Some((g, g0)) = group {
+        append_event(
+            p,
+            n,
+            &serde_json::json!({"event": "group", "t": 1_930_384_900.0, "pgid": g, "pgid_start": g0, "attempt": k}),
+        );
+    }
+}
+
+/// A process id that is gone, and a start no process has: a claim made by it is over, whatever
+/// process takes the id meanwhile.
+fn gone_pid(p: &Project) -> (u32, u64) {
+    let mut gone = p.program("true").spawn().unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    (pid, 1)
+}
+
+/// The reviewer's probe: the starter lives and does not stop at TERM, and the newest `group`
+/// line names a group that is not provably the run's (its leader's start does not match:
+/// another attempt's, or a recycled id). That group is never signalled; `cancel --running`
+/// says what it did and did not stop, and exits 1.
+#[test]
+fn cancel_running_never_signals_a_group_not_provably_the_runs() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", &traced("x"));
+    let (mut starter, pid, start) = living(&p, false, true);
+    let (mut other, g, g0) = living(&p, true, false);
+    let wrong = g0.unwrap_or(0) + 7;
+    going(&p, 1, pid, start, Some((g, wrong)));
+    let o = p.run(&["queue", "cancel", "1", "--running", "--by", "ana"], None);
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "the other group lives: {said}"
+    );
+    assert_eq!(
+        o.code, 1,
+        "something may still run: 1, not a refusal's 2: {said}"
+    );
+    assert!(
+        said.contains(&format!("group {g}")) && said.contains("not"),
+        "{said}"
+    );
+    let _ = starter.kill();
+    let _ = other.kill();
+    let _ = starter.wait();
+    let _ = other.wait();
+}
+
+/// With no `group` line for the run (a start by hand in a terminal writes none), `cancel
+/// --running` stops the starter alone, and says the command's own processes were not swept.
+#[test]
+fn cancel_running_with_no_group_stops_the_starter_alone_and_says_so() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", &traced("x"));
+    let (mut starter, pid, start) = living(&p, false, false);
+    going(&p, 1, pid, start, None);
+    // Reaped as it ends, as a starter's drain or shell reaps it: a test's child left unreaped is
+    // still there (on Linux, with its start) to the look `cancel` takes after.
+    let reaper = std::thread::spawn(move || starter.wait());
+    let o = p.run(&["queue", "cancel", "1", "--running"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(said.contains("not swept"), "{said}");
+    reaper.join().unwrap().unwrap();
+}
+
+/// A starter that has exited and is not yet reaped (a zombie: its shell reaps it at the next
+/// prompt, `drain --wait` at its next look) is over: `cancel --running` says the run stopped and
+/// exits 0, whether or not the claim recorded the starter's start.
+#[test]
+fn cancel_running_reads_a_starter_not_yet_reaped_as_over() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", &traced("x"));
+    hold(&p, "y", &traced("y"));
+    for (n, recorded) in [(1, true), (2, false)] {
+        let (mut starter, pid, start) = living(&p, false, false);
+        going(&p, n, pid, start.filter(|_| recorded), None);
+        let o = p.run(&["queue", "cancel", &n.to_string(), "--running"], None);
+        let _ = starter.wait();
+        assert_eq!(
+            o.code, 0,
+            "start recorded: {recorded}: {}{}",
+            o.stdout, o.stderr
+        );
+        assert!(o.stdout.contains(&format!("#{n} stopped")), "{}", o.stdout);
+    }
+}
+
+/// `retry` refuses while the last attempt is not over: its claim's process still lives (it was
+/// stopped, and has not yet ended). It says so and changes nothing; once that process is gone it
+/// holds the run again.
+#[test]
+fn retry_refuses_while_the_last_attempts_starter_lives() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let (mut starter, pid, start) = living(&p, false, true);
+    going(&p, 1, pid, start, None);
+    append_event(
+        &p,
+        1,
+        &serde_json::json!({"event": "stopped", "t": 1_930_384_901.0, "by": "ana"}),
+    );
+    let before = events(&p, 1).len();
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(
+        o.stderr.contains("still stopping") && o.stderr.contains(&pid.to_string()),
+        "{}",
+        o.stderr
+    );
+    assert_eq!(events(&p, 1).len(), before, "nothing written");
+    assert!(claim(&p, 1).exists());
+    let _ = starter.kill();
+    let _ = starter.wait();
+    p.ok(&["queue", "retry", "1"]);
+    assert_eq!(last_event(&p, 1)["event"], "retried");
+}
+
+/// An earlier attempt's `group` line is never the run's group: with the current attempt started
+/// with no group of its own (a start by hand in a terminal's foreground) and its starter not
+/// stopping at TERM, `cancel --running` signals the starter alone, and the earlier attempt's
+/// group, alive with the start it recorded (its id taken again, as it may be), lives on.
+#[test]
+fn cancel_running_never_signals_an_earlier_attempts_group() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", &traced("x"));
+    let (mut other, g, g0) = living(&p, true, false);
+    let (dead, dead_start) = gone_pid(&p);
+    going_as(&p, 1, 1, dead, Some(dead_start), Some((g, g0.unwrap())));
+    for (event, more) in [
+        ("ended", serde_json::json!({"exit": 0})),
+        ("retried", serde_json::json!({})),
+    ] {
+        let mut e = serde_json::json!({"event": event, "t": 1_930_384_901.0, "attempt": 1});
+        e.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        append_event(&p, 1, &e);
+    }
+    std::fs::remove_file(claim(&p, 1)).unwrap();
+    let (mut starter, pid, start) = living(&p, false, true);
+    going_as(&p, 1, 2, pid, start, None);
+    let o = p.run(&["queue", "cancel", "1", "--running"], None);
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "an earlier attempt's group lives: {said}"
+    );
+    assert_ne!(o.code, 0, "its starter has not exited: {said}");
+    assert!(said.contains("not swept"), "{said}");
+    let _ = starter.kill();
+    let _ = other.kill();
+    let _ = starter.wait();
+    let _ = other.wait();
+}
+
+/// `retry` refuses while the last attempt's command still runs: its starter is gone, and the
+/// group it recorded lives, with the start recorded. It says so and writes nothing; once the
+/// group is gone it holds the run again.
+#[test]
+fn retry_refuses_while_the_last_attempts_group_lives() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let (other, g, g0) = living(&p, true, false);
+    let (dead, dead_start) = gone_pid(&p);
+    going_as(&p, 1, 1, dead, Some(dead_start), Some((g, g0.unwrap())));
+    append_event(
+        &p,
+        1,
+        &serde_json::json!({"event": "stopped", "t": 1_930_384_901.0, "by": "ana", "attempt": 1}),
+    );
+    let before = events(&p, 1).len();
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(
+        o.stderr.contains("still stopping") && o.stderr.contains(&format!("group {g}")),
+        "{}",
+        o.stderr
+    );
+    assert_eq!(events(&p, 1).len(), before, "nothing written");
+    assert!(claim(&p, 1).exists());
+    end_group(&p, other, g);
+    p.ok(&["queue", "retry", "1"]);
+    let last = last_event(&p, 1);
+    assert_eq!(
+        (&last["event"], &last["attempt"]),
+        (&"retried".into(), &1.into())
+    );
+}
+
+/// A claim made on another host is never judged over from this one: a run stopped there, whose
+/// attempt has no `ended` yet, is not retried here, and nothing is written. Once its starter
+/// there has written the attempt's `ended`, it is, on that line alone, and it says so.
+#[test]
+fn retry_never_judges_another_hosts_claim_over() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    std::fs::write(
+        claim(&p, 1),
+        serde_json::json!({"pid": 1, "pid_start": 1, "host": "another-host", "t": 1_930_384_900.0, "by": "drain:night", "attempt": 1}).to_string(),
+    )
+    .unwrap();
+    for (event, more) in [
+        ("running", serde_json::json!({"pid": 1})),
+        ("stopped", serde_json::json!({"by": "ana"})),
+    ] {
+        let mut e = serde_json::json!({"event": event, "t": 1_930_384_900.0, "attempt": 1});
+        e.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        append_event(&p, 1, &e);
+    }
+    let before = events(&p, 1).len();
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(o.stderr.contains("another-host"), "{}", o.stderr);
+    assert_eq!(events(&p, 1).len(), before, "nothing written");
+    append_event(
+        &p,
+        1,
+        &serde_json::json!({"event": "ended", "t": 1_930_384_902.0, "exit": 143, "attempt": 1}),
+    );
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains("another-host") && o.stderr.contains("cannot be seen from here"),
+        "{}",
+        o.stderr
+    );
+}
+
+/// A `group` line with no start recorded for its leader is never provably the run's: `cancel
+/// --running` with the starter gone signals no such group, and says so.
+#[test]
+fn cancel_running_never_signals_a_group_with_no_start_recorded() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", &traced("x"));
+    let (mut other, g, _) = living(&p, true, false);
+    let (dead, dead_start) = gone_pid(&p);
+    going_as(&p, 1, 1, dead, Some(dead_start), None);
+    append_event(
+        &p,
+        1,
+        &serde_json::json!({"event": "group", "t": 1_930_384_900.0, "pgid": g, "attempt": 1}),
+    );
+    let o = p.run(&["queue", "cancel", "1", "--running"], None);
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "the group lives: {said}"
+    );
+    assert!(said.contains(&format!("group {g}")), "{said}");
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
+/// A lost run (its starter gone, and the group it recorded gone too) under `cancel --running`:
+/// nothing of it runs, so it is said so and the command succeeds.
+#[test]
+fn cancel_running_of_a_run_with_nothing_left_succeeds() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    hold(&p, "x", &traced("x"));
+    let (was, g, g0) = living(&p, true, false);
+    end_group(&p, was, g);
+    let (dead, dead_start) = gone_pid(&p);
+    going_as(&p, 1, 1, dead, Some(dead_start), Some((g, g0.unwrap())));
+    let o = p.run(&["queue", "cancel", "1", "--running", "--by", "ana"], None);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stdout.contains("#1 stopped"), "{}", o.stdout);
+    assert!(
+        o.stdout.contains("nothing of it was running"),
+        "{}",
+        o.stdout
+    );
+}
+
+/// `retry` is checked as a hold is, in full: refused, writing nothing, where the run's window is
+/// no longer set and where held runs are turned off; where a file not allowed sets the window,
+/// it holds the run again and says that a drain will start no run by it until `lt allow`.
+#[test]
+fn retry_is_checked_as_a_hold_is() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let file = p.path().join("linear-time.toml");
+    let before = events(&p, 1).len();
+    std::fs::write(&file, "[time]\nzone = \"UTC\"\n").unwrap();
+    p.ok(&["allow", "--yes"]);
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(o.stderr.contains("no longer set"), "{}", o.stderr);
+    std::fs::write(&file, format!("{NIGHT}[queue.held]\nenabled = false\n")).unwrap();
+    p.ok(&["allow", "--yes"]);
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(o.stderr.contains("enabled = false"), "{}", o.stderr);
+    assert_eq!(events(&p, 1).len(), before, "a refusal writes nothing");
+    assert!(claim(&p, 1).exists());
+    std::fs::write(&file, NIGHT).unwrap();
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains("the window night is set or changed by") && o.stderr.contains("lt allow"),
+        "{}",
+        o.stderr
+    );
+}
+
+/// A held run that is going, held by its gate, and its drain: `#1`'s group recorded.
+fn going_by_a_drain(p: &Project, vars: &[(&str, &str)]) -> Child {
+    hold(p, "x", &gated("x"));
+    let drain = spawn_with(p, IN_NIGHT, &["queue", "drain"], vars);
+    until("the run going", || {
+        events(p, 1).iter().any(|e| e["event"] == "group")
+    });
+    drain
+}
+
+/// Two `cancel --running` of one run at once: the held runs' lock orders them, so one stops it
+/// and the other finds it stopped; one `stopped` is kept.
+#[test]
+fn two_cancels_at_once_stop_it_once() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    let drain = going_by_a_drain(&p, &[]);
+    let one = spawn(
+        &p,
+        IN_NIGHT,
+        &["queue", "cancel", "1", "--running", "--by", "ana"],
+    );
+    let two = spawn(
+        &p,
+        IN_NIGHT,
+        &["queue", "cancel", "1", "--running", "--by", "bo"],
+    );
+    let (one, two) = (finish(one), finish(two));
+    let ok: Vec<_> = [&one, &two].into_iter().filter(|o| o.code == 0).collect();
+    assert_eq!(
+        ok.len(),
+        1,
+        "{} {} / {} {}",
+        one.code,
+        one.stderr,
+        two.code,
+        two.stderr
+    );
+    let refused = if one.code == 0 { &two } else { &one };
+    assert!(refused.stderr.contains("is stopped"), "{}", refused.stderr);
+    let stopped = events(&p, 1)
+        .into_iter()
+        .filter(|e| e["event"] == "stopped")
+        .count();
+    assert_eq!(stopped, 1);
+    finish(drain);
+}
+
+/// A cancel racing the run's own end: the run ends while `cancel --running` has read it going
+/// and not yet written `stopped`. A `stopped` after its attempt's `ended` is history, so the run
+/// stays ended, the cancel says it had ended and signals nothing, and the drain reports its end.
+#[test]
+fn a_cancel_racing_the_runs_own_end_leaves_it_ended() {
+    let p = project(&format!("{NIGHT}[timer]\nstop_grace = 1\n"));
+    let drain = going_by_a_drain(&p, &[]);
+    let (file, var) = pause(&p, "stopping");
+    let cancel = spawn_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "cancel", "1", "--running"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    until("the run ended", || {
+        events(&p, 1).iter().any(|e| e["event"] == "ended")
+    });
+    std::fs::write(&file, "").unwrap();
+    let o = finish(cancel);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stdout.contains("had ended"), "{}", o.stdout);
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 ci: ended"));
+    let o = finish(drain);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stdout.contains("#1 ended"), "{}", o.stdout);
+}
+
+/// A retry racing the drain's report: the run has ended and is retried before the drain that
+/// started it reads what came of it. The drain reports the attempt it started, by its number
+/// (ended, exit 0), and counts no failure.
+#[test]
+fn a_retry_racing_the_drains_report_is_no_failure() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let (file, var) = pause(&p, "ended");
+    let drain = spawn_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "drain"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    let o = at(&p, IN_NIGHT, &["queue", "retry", "1"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    std::fs::write(&file, "").unwrap();
+    let o = finish(drain);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stdout.contains("#1 ended"), "{}", o.stdout);
+    assert!(!o.stdout.contains("not started"), "{}", o.stdout);
+}
+
+/// A `run.json` appearing between `--remove-half`'s check and its removal (its writer was only
+/// slow): the run is whole, so it is not removed, and it says so.
+#[test]
+fn a_run_json_appearing_during_remove_half_keeps_the_run() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let half = p.state_dir().join("held/7");
+    std::fs::create_dir(&half).unwrap();
+    age(&p, &half);
+    let (file, var) = pause(&p, "remove-half");
+    let remove = spawn_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "held", "--remove-half", "7"],
+        &[("LT_TEST_HELD_PAUSE", &var)],
+    );
+    paused(&file);
+    std::fs::write(half.join("run.json"), "{}").unwrap();
+    std::fs::write(&file, "").unwrap();
+    let o = finish(remove);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(o.stderr.contains("run.json"), "{}", o.stderr);
+    assert!(half.join("run.json").is_file());
+}
+
+/// A link where a half-written run's directory would be: doctor judges its age by the link's
+/// own time, never by what it leads to, and `--remove-half` removes the link alone, saying so,
+/// and leaves what it led to as it was.
+#[test]
+fn remove_half_of_a_link_removes_the_link_alone() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let outside = p.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("keep"), "").unwrap();
+    let half = p.state_dir().join("held/7");
+    std::os::unix::fs::symlink(&outside, &half).unwrap();
+    let ok = p
+        .program("touch")
+        .args(["-h", "-t", "202001010000"])
+        .arg(&half)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let f = doctor_says(&p, IN_NIGHT, "held.windows");
+    assert!(
+        f.iter().any(|f| f["fix"]
+            .as_str()
+            .is_some_and(|x| x.contains("--remove-half 7"))),
+        "{f:?}"
+    );
+    let said = p.ok(&["queue", "held", "--remove-half", "7"]);
+    assert!(said.contains("removed the link"), "{said}");
+    assert!(std::fs::symlink_metadata(&half).is_err());
+    assert!(outside.join("keep").is_file());
+}
+
+/// `retry` refuses where it cannot tell: the attempt recorded its group's id with no start for
+/// its leader, and a group of that id lives. Signalling it needs proof; refusing does not. It
+/// says it cannot tell, and what the person can do; once no group of that id lives, it goes.
+#[test]
+fn retry_refuses_while_a_group_it_cannot_tell_lives() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let (other, g, _) = living(&p, true, false);
+    let (dead, dead_start) = gone_pid(&p);
+    going_as(&p, 1, 1, dead, Some(dead_start), None);
+    for e in [
+        serde_json::json!({"event": "group", "t": 1_930_384_900.0, "pgid": g, "attempt": 1}),
+        serde_json::json!({"event": "stopped", "t": 1_930_384_901.0, "by": "ana", "attempt": 1}),
+    ] {
+        append_event(&p, 1, &e);
+    }
+    let before = events(&p, 1).len();
+    let o = p.run(&["queue", "retry", "1"], None);
+    assert_ne!(o.code, 0, "{}", o.stdout);
+    assert!(
+        o.stderr.contains("cannot tell") && o.stderr.contains(&format!("pgrep -l -g {g}")),
+        "{}",
+        o.stderr
+    );
+    assert_eq!(events(&p, 1).len(), before, "nothing written");
+    end_group(&p, other, g);
+    p.ok(&["queue", "retry", "1"]);
+}
+
+/// A directory left in `held/removing/` (a `--remove-half` stopped between taking it aside and
+/// removing it) is named by doctor, with what to do: look, then remove it, or move it back where
+/// it holds a run.json.
+#[test]
+fn doctor_names_a_directory_left_being_removed() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let left = p.state_dir().join("held/removing/7");
+    std::fs::create_dir_all(&left).unwrap();
+    let f = doctor_says(&p, IN_NIGHT, "held.windows");
+    assert!(
+        f.iter().any(|f| f["status"] == "warn"
+            && f["what"]
+                .as_str()
+                .is_some_and(|x| x.contains(&left.display().to_string()))),
+        "{f:?}"
+    );
+}

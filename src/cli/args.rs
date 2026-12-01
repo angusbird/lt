@@ -756,6 +756,10 @@ pub enum QueueCmd {
         /// One window alone
         #[arg(long, value_name = "NAME")]
         window: Option<String>,
+        /// Remove the directory of half-written run N (no run.json, older than an hour), as
+        /// `lt doctor` names it
+        #[arg(long, value_name = "N", conflicts_with = "window")]
+        remove_half: Option<String>,
     },
     /// One held run whole: what it runs, where, what for, and what has happened to it
     Show {
@@ -770,8 +774,22 @@ pub enum QueueCmd {
         #[arg(long, value_name = "NAME")]
         by: Option<String>,
         /// Set aside a run this lt cannot read whole (a later lt's): it no longer counts as held
-        #[arg(long)]
+        #[arg(long, conflicts_with = "running")]
         force: bool,
+        /// Stop a held run that is going, as a stop of `lt run` stops one: TERM to its starter,
+        /// which passes it on to the command (its group, where it has one of its own) and sweeps
+        /// what is left once it has ended. Exits 1 where something of it may still run
+        #[arg(long)]
+        running: bool,
+    },
+    /// Hold a run that ended (or was stopped) again, for its window's next drain: at most
+    /// `[queue.held] max_retries` times (1 unless set)
+    Retry {
+        /// Its number (`3` or `#3`)
+        id: String,
+        /// Who asks, kept with it
+        #[arg(long, value_name = "NAME")]
+        by: Option<String>,
     },
     /// Start the window's held runs now, in their order, `at_once` at a time, if it is open
     /// (else say when it opens): each as `lt run` runs one, its output kept for `lt queue log`

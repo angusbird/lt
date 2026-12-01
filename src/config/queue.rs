@@ -23,7 +23,11 @@ pub(super) fn queues_of(
                 "{at}: [queues.{name}]: a queue's name is letters, digits, - and _, and not \"default\" ([queue] is)"
             );
         }
-        if !n.windows.is_empty() || n.held.enabled.is_some() || n.held.env.is_some() {
+        if !n.windows.is_empty()
+            || n.held.enabled.is_some()
+            || n.held.env.is_some()
+            || n.held.max_retries.is_some()
+        {
             bail!(
                 "{at}: [queues.{name}]: windows and held runs are [queue]'s ([queue.windows.NAME], [queue.held])"
             );
@@ -105,7 +109,24 @@ pub(super) fn queues_of(
         held_off: q.held.enabled == Some(false),
         held_env: held_env(q.held.env.as_deref().unwrap_or_default(), at)?,
         classes_held: None,
+        held_max_retries: max_retries(q.held.max_retries, at)?,
     })
+}
+
+/// The built-in `[queue.held] max_retries`.
+pub const MAX_RETRIES: u32 = 1;
+
+/// `[queue.held] max_retries`, checked: 0 to 10 (1 where unset). Checked in each level's file
+/// as it is read, as `env` is: a number's range is no matter of trust.
+pub(super) fn max_retries(n: Option<i64>, at: &str) -> Result<u32> {
+    match n {
+        None => Ok(MAX_RETRIES),
+        Some(n) => u32::try_from(n).ok().filter(|n| *n <= 10).ok_or_else(|| {
+            Error(format!(
+                "{at}: [queue.held] max_retries = {n}: how many times an ended run may be held again, from 0 to 10"
+            ))
+        }),
+    }
 }
 
 /// The most runs a window starts at once.

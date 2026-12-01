@@ -55,6 +55,7 @@ pub(super) struct WindowT {
 pub(super) struct HeldT {
     pub(super) enabled: Option<bool>,
     pub(super) env: Option<Vec<String>>,
+    pub(super) max_retries: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]

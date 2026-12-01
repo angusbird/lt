@@ -5,45 +5,84 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// Whether a process of this number is alive on this machine.
+/// Whether a process of this number is alive on this machine: there, and not one that has
+/// exited and waits for its parent to reap it (a zombie), which is over, however late its
+/// parent reaps it (a shell at its next prompt).
 pub fn pid_alive(pid: i64) -> bool {
     if pid <= 0 || pid > i64::from(i32::MAX) {
         return false;
     }
     // SAFETY: kill with signal 0 sends nothing; it only asks whether the process exists.
     let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    if r == 0 {
+        return !u32::try_from(pid).is_ok_and(zombie);
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// When a process started, as a number the system keeps for it and never changes while it
-/// lives (seconds since the epoch on macOS; clock ticks since boot on Linux): with its pid,
-/// what names one process. None where it cannot be read.
-pub fn process_started(pid: u32) -> Option<u64> {
+/// Whether the process `pid`, which `kill(pid, 0)` answers for, has exited and waits to be
+/// reaped. On Linux its state in `/proc/<pid>/stat` is `Z`. On macOS the system gives no BSD
+/// information of a zombie (`proc_pidinfo` answers nothing), as it does of every process of the
+/// user's own still running; so a process it answers `kill` for and gives nothing of is taken
+/// for one.
+fn zombie(pid: u32) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let mut info: libc::proc_bsdinfo = unsafe {
-            // SAFETY: a zeroed proc_bsdinfo is a valid value of a plain C struct.
-            std::mem::zeroed()
-        };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        // SAFETY: the buffer is a proc_bsdinfo of the size given; the call writes no more.
-        let n = unsafe {
-            libc::proc_pidinfo(
-                pid as libc::c_int,
-                libc::PROC_PIDTBSDINFO,
-                0,
-                (&raw mut info).cast(),
-                size,
-            )
-        };
-        (n == size).then_some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+        bsd_info(pid).is_none()
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        // The fields after the command's name, which is in parentheses and may hold spaces.
-        let rest = &stat[stat.rfind(')')? + 1..];
-        rest.split_whitespace().nth(19)?.parse().ok()
+        stat_fields(pid).is_some_and(|f| f.first().is_some_and(|s| s == "Z"))
+    }
+}
+
+/// The fields of `/proc/<pid>/stat` after the command's name (which is in parentheses and may
+/// hold spaces): its state first.
+#[cfg(not(target_os = "macos"))]
+fn stat_fields(pid: u32) -> Option<Vec<String>> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = &stat[stat.rfind(')')? + 1..];
+    Some(rest.split_whitespace().map(String::from).collect())
+}
+
+/// What the system gives of a process: its BSD information, None where it gives none (no such
+/// process, a zombie, or another user's it does not show).
+#[cfg(target_os = "macos")]
+fn bsd_info(pid: u32) -> Option<libc::proc_bsdinfo> {
+    let mut info: libc::proc_bsdinfo = unsafe {
+        // SAFETY: a zeroed proc_bsdinfo is a valid value of a plain C struct.
+        std::mem::zeroed()
+    };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the buffer is a proc_bsdinfo of the size given; the call writes no more.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    (n == size).then_some(info)
+}
+
+/// When a process started, as a number the system keeps for it and never changes while it
+/// lives (microseconds since the epoch on macOS; clock ticks since boot on Linux): with its
+/// pid, what names one process. None where it cannot be read, and for a process that has exited
+/// and is not yet reaped (a zombie), on both: it is over.
+pub fn process_started(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        bsd_info(pid).map(|i| i.pbi_start_tvsec * 1_000_000 + i.pbi_start_tvusec)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let fields = stat_fields(pid)?;
+        if fields.first().is_some_and(|f| f == "Z") {
+            return None;
+        }
+        fields.get(19)?.parse().ok()
     }
 }
 

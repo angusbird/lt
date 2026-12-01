@@ -90,7 +90,47 @@ then; no plan made now can see that.
   of its state with its time and who made it. `--json` for all of it.
 - `lt queue cancel N [--by NAME]`: taken out before it runs; it stays listed by `show`. A run
   being started (claimed, waiting its turn in the queue) or running is not cancelled: `cancel`
-  says so and names the process whose stopping stops it.
+  says so and names `cancel N --running`.
+- `lt queue cancel N --running [--by NAME]`: a held run that is going stopped, as a stop of
+  `lt run` stops one. Its starter is sent TERM and passes it on: to the command's own process
+  group where the run has one (a drain's run, or one started by hand in the background), or to
+  the command alone (one started by hand in a terminal's foreground); once the command has
+  ended, the starter sweeps what is left of its group (TERM, then KILL after `[timer]
+  stop_grace`). Where the starter has not exited `stop_grace` and ten seconds later, or is gone
+  while the group still runs, `cancel` stops the group itself (TERM, then KILL), but only a
+  group provably the run's: the one its current attempt recorded, there, its leader started
+  when it was recorded. Then it looks, and says the run stopped only where neither its starter
+  nor that group still runs; else it says what still runs and exits 1, and `lt doctor` names
+  what is left. Its history keeps `stopped` with who asked, which the `ended` its starter
+  writes after does not undo; a drain says it was stopped, and counts it no failure. A run
+  started on another host is not stopped from this one.
+- `lt queue retry N [--by NAME]`: a run that ended (or was stopped) held again for its window's
+  next drain, its claim set aside and kept (`held/N/claims/K.json`), `retried` in its history.
+  At most `[queue.held] max_retries` times (1 unless set, 0 to 10; a larger value from a file
+  not allowed waits for `lt allow`); past it, it is refused and nothing is written. It is
+  refused, writing nothing, while the last attempt is not over: its starter, or the group its
+  command ran in, still runs (a stop still going), or its claim is another host's and that
+  host's starter has not written its end. A run ended on another machine is retried on its
+  `ended` alone, and `retry` says so: whether processes it started still live there cannot be
+  seen from here. Retrying is holding again, checked as `hold` is:
+  refused where its window is no longer set, where held runs are turned off, or under another
+  configuration than the runs still held were held under; a window a file not allowed sets is
+  said. A run that left for good (its directory gone, or leading outside) is not retried: hold
+  it again from where it should run.
+- **Each start is an attempt,** numbered from 1: its claim, and every line its starter or a
+  `cancel --running` writes (`running`, `group`, `ended`, `left`, `stopped`), carry the number
+  (`attempt`), and `retried` the number it closes. A run's state is read from its latest
+  attempt: a line of an earlier one that lands late (a stopped starter's `ended` after a retry)
+  is history, and never ends the attempt that is going; so is a `stopped` written after its own
+  attempt's `ended` (the run ended by itself as it was being stopped, and `cancel` says so).
+- `lt queue held --remove-half N`: a half-written run's directory (no `run.json`, older than an
+  hour, as `lt doctor` names it) removed by its full path; a whole run, or a younger one, is
+  refused.
+- `lt doctor`'s `held.windows` says which runs are held for a window (`lt queue drain` inside
+  it starts them), when a window passed with runs held and no drain, which runs are half
+  written, and which left for good in the last day (after that, `lt queue show` alone); its
+  `data.runs` names a run that ended while processes of its command still run (reported, never
+  killed).
 - In a text `lt stamp` fills, `{{queue start #3}}` and `{{queue end #3}}` are when it would
   start and end if its window opens on time ([placeholders](../placeholders.md)). Each fails,
   naming why, where it cannot be said: the run is not held, its window is no longer set, it or

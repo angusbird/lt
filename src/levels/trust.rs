@@ -415,6 +415,13 @@ pub const CONFIG: &[Rule] = &[
         "writes the values of the variables it names to disk with each run held",
     ),
     rule(
+        "queue.held.max_retries",
+        More,
+        "lets an ended run be held again more times than a farther level does",
+    )
+    .unit(Number)
+    .default(|| Lit::Num(1.0)),
+    rule(
         "queue.group",
         Changed,
         "puts runs in another group than a farther level does",
