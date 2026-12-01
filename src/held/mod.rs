@@ -24,6 +24,7 @@
 //! names, each as it was or as unset ([`env_for`]). Their values are on disk as they were, so
 //! each run's directory and `run.json` are the user's alone (0700, 0600).
 
+pub mod awake;
 pub mod commands;
 pub mod doctor;
 pub mod drain;

@@ -59,6 +59,7 @@ fn window() -> Window {
         end_by: Some(540),
         days: [true; 7],
         at_once: 1,
+        keep_awake: false,
     }
 }
 
@@ -236,6 +237,7 @@ fn an_opening_never_opens_after_its_until() {
         end_by: None,
         days: [false, false, false, false, false, false, true],
         at_once: 1,
+        keep_awake: false,
     };
     let o = w.opening(&clock, clock.epoch()).unwrap();
     assert!(o.open <= o.until, "{o:?}");

@@ -213,6 +213,7 @@ fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::w
         end_by,
         days,
         at_once,
+        keep_awake: w.keep_awake.unwrap_or(false),
     })
 }
 

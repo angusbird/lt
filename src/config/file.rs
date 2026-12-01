@@ -47,6 +47,7 @@ pub(super) struct WindowT {
     pub(super) end_by: Option<String>,
     pub(super) days: Option<Vec<String>>,
     pub(super) at_once: Option<u32>,
+    pub(super) keep_awake: Option<bool>,
 }
 
 /// `[queue.held]`: runs held for later, as a whole.

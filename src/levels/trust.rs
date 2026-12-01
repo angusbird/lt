@@ -403,6 +403,12 @@ pub const CONFIG: &[Rule] = &[
     rule("queue.windows.*.end_by", Changed, MOVES_WINDOW).within("queue.windows.*"),
     rule("queue.windows.*.days", Changed, MOVES_WINDOW).within("queue.windows.*"),
     rule("queue.windows.*.at_once", Changed, MOVES_WINDOW).within("queue.windows.*"),
+    // A keeper is a program lt starts: set by no file not yet allowed, whoever set it before.
+    rule(
+        "queue.windows.*.keep_awake",
+        Always,
+        "starts a program that keeps the machine awake while a held run goes",
+    ),
     rule(
         "queue.held.enabled",
         Is(Lit::Bool(true)),

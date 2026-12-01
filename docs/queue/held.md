@@ -188,6 +188,23 @@ no waiter is going (a unit installed and not loaded runs none), never taking the
 A window's `at_once` is the most the drain starts together; the queue's classes still decide how
 many actually run at once, so a held run may wait in the queue as any run does.
 
+**`keep_awake = true`** in a window keeps the machine from sleeping when idle while one of its
+held runs goes (from its command's start to its end, whoever started it, at a terminal or not; a
+closed lid still sleeps): on macOS `caffeinate -i -w PID`, on Linux `systemd-inhibit
+--what=idle --mode=block` around a shell that waits while that pid lives. Each is found as lt
+finds a program of its own: on `PATH`, past lt's shims, and never by a relative entry. The pid
+is the run's starter, which lives as long as the run goes, so the keeper ends by itself however
+the run ends, a stop or a kill included (on Linux within a second or two). The run's log says
+which keeper holds it; or that it is not kept awake and why: another platform, the program not
+on `PATH`, or a keeper that refused at once (`systemd-inhibit` commonly does outside an active
+session, as for a unit's waiter while you are logged out). What the keeper says goes to
+`keeper.log` in the run's directory. A keeper started at a terminal shares the run's
+foreground group, so it ends with the terminal's hangup (or a Ctrl-C), as the run does. The run
+goes on either way, and `lt doctor` warns of such a window: it runs the keeper around `true`
+(a few seconds at most), which answers for its own session; a run started with nobody logged
+in may still be refused. It starts a program, so a
+project's file not allowed sets it for nothing until `lt allow` ([trust](../trust.md)).
+
 - **One drain a window.** A second drain of the same window refuses, naming the first; a drain
   of another window, or of another checkout, goes. A drain of every window passes over one
   another drain holds, and says so.

@@ -281,6 +281,7 @@ are started, in the project's zone. `until` and `end_by` are each the first such
 | `end_by` | `until` | `"09:00"`: when its runs should all have ended; the plan warns where they would not |
 | `days` | every day | `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]`: the days it opens on |
 | `at_once` | `1` | how many of its held runs go at once, at most 64 |
+| `keep_awake` | `false` | keeps the machine from sleeping when idle while one of its held runs goes (a closed lid still sleeps): `caffeinate` on macOS, `systemd-inhibit` on Linux, found on `PATH` past lt's shims; waits for `lt allow` where a project's file sets it |
 
 ### `[queue.held]`: runs held for later
 

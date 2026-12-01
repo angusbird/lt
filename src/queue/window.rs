@@ -24,6 +24,8 @@ pub struct Window {
     pub days: [bool; 7],
     /// How many of its held runs go at once.
     pub at_once: u32,
+    /// Whether the machine is kept from sleeping while one of its held runs goes.
+    pub keep_awake: bool,
 }
 
 /// One opening of a window: when it opens, when it starts nothing more, and when its runs

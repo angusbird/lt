@@ -9,8 +9,12 @@ use crate::fsutil;
 
 pub const CHECKS: &[Check] = &[Check {
     id: "held.windows",
-    looks_at: "runs held for later: which are held, a window passed with runs held, half-written runs, directories left being removed, runs that left for good in the last day",
+    looks_at: "runs held for later: which are held, a window passed with runs held, half-written runs, directories left being removed, runs that left for good in the last day, a window that keeps the machine awake with no keeper to do it",
     faults: &[
+        (
+            "a window has keep_awake set, and no keeper is to be had here (caffeinate on macOS, systemd-inhibit on Linux, on PATH)",
+            "put the keeper on PATH (on Linux, systemd's systemd-inhibit), or set keep_awake = false",
+        ),
         (
             "runs are held and nothing drains them by itself (no `lt queue drain --wait` going: a unit of lt's missing, or installed and not loaded)",
             "lt queue drain --print-unit launchd (or systemd), installed and loaded as it says; or `lt queue drain` by hand inside the window",
@@ -108,6 +112,7 @@ fn windows(ctx: &Ctx) -> Vec<Finding> {
         );
     }
     out.extend(left_for_good(id, &runs, now));
+    out.extend(super::awake::doctor(id, c));
     let held: Vec<&Entry> = runs.iter().filter(|e| e.state == State::Held).collect();
     if !held.is_empty() {
         out.push(Finding::info(
@@ -162,7 +167,11 @@ fn windows(ctx: &Ctx) -> Vec<Finding> {
             );
         }
     }
-    // Nothing held and nothing left: nothing to say. Else what is only said leaves the ok.
+    with_ok(id, out)
+}
+
+/// Nothing held and nothing left: nothing to say. Else what is only said leaves the ok.
+fn with_ok(id: &str, mut out: Vec<Finding>) -> Vec<Finding> {
     if !out.is_empty()
         && !out
             .iter()
