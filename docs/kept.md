@@ -42,6 +42,12 @@ In your state, `~/.local/state/linear-time/projects/<name>-<hash>/` (or under
 | `held/drain/<window>.lock`, `.pid` | a drain's lock on its window, and the process holding it (since 1.1) |
 | `held/config.json` | the configuration the checkout's held runs were held under (`LINEAR_TIME_CONFIG`'s value as an absolute path, made from the working directory of the hold, or none), written when one is held and none is still held; a hold under another is refused (since 1.1) |
 
+Beside the projects, in `~/.local/state/linear-time/` (or under `$XDG_STATE_HOME`):
+`drain-wait.lock`, the lock of `lt queue drain --wait`, one a user, and `drain-wait.pid`, the
+waiter holding it (its pid and start, which `lt doctor` reads without taking the lock); and `drain-wait.log`, where a
+login item running it sends its words and its drains', cut in place to its last 256 KiB once
+past 1 MiB (since 1.1).
+
 In your cache, `~/.cache/linear-time/projects/<name>-<hash>/`: `model.json` and
 `neighbours*.bin`, the tree and the model, made again from the record.
 

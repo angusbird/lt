@@ -5,14 +5,19 @@
 
 use super::{Entry, State};
 use crate::doctor::{Check, Ctx, Finding, Status};
+use crate::fsutil;
 
 pub const CHECKS: &[Check] = &[Check {
     id: "held.windows",
     looks_at: "runs held for later: which are held, a window passed with runs held, half-written runs, directories left being removed, runs that left for good in the last day",
     faults: &[
         (
+            "runs are held and nothing drains them by itself (no `lt queue drain --wait` going: a unit of lt's missing, or installed and not loaded)",
+            "lt queue drain --print-unit launchd (or systemd), installed and loaded as it says; or `lt queue drain` by hand inside the window",
+        ),
+        (
             "a window passed with runs held and no drain",
-            "`lt queue drain` inside the window, at its next opening",
+            "`lt queue drain` inside the window, at its next opening, or a unit from `lt queue drain --print-unit`",
         ),
         (
             "a run's directory with no run.json, older than an hour (its writer stopped)",
@@ -36,6 +41,24 @@ pub const CHECKS: &[Check] = &[Check {
 /// How long a half-written run's directory stands before it is taken for one whose writer
 /// stopped (seconds).
 pub const HALF_AGE: u64 = 3600;
+
+/// Whether something drains by itself: a waiter going, the one its pid file names, living as
+/// recorded (a waiter killed, or its pid taken again, is nobody). The lock is never taken to
+/// look, so a waiter starting meanwhile is never turned away. A unit installed and not loaded
+/// runs none, so it counts for nothing: it is said as a missing one is.
+fn something_drains() -> bool {
+    super::wait_pid()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .is_some_and(|v| {
+            fsutil::process_is(
+                v.get("pid")
+                    .and_then(serde_json::Value::as_i64)
+                    .unwrap_or(0),
+                v.get("pid_start").and_then(serde_json::Value::as_u64),
+            )
+        })
+}
 
 /// A half-written run's directory and its age in seconds, by the file system's clock.
 pub fn half_age(dir: &std::path::Path) -> Option<u64> {
@@ -94,6 +117,19 @@ fn windows(ctx: &Ctx) -> Vec<Finding> {
                 held.len()
             ),
         ));
+        if !something_drains() {
+            out.push(
+                Finding::warn(
+                    id,
+                    format!(
+                        "{} run(s) held, and nothing drains them by itself (no `lt queue drain --wait` going: a unit of lt's missing, or installed and not loaded)",
+                        held.len()
+                    ),
+                    "they start only when a drain starts them",
+                )
+                .fix("lt queue drain --print-unit launchd (or systemd), installed and loaded as it says; or `lt queue drain` inside the window"),
+            );
+        }
     }
     for w in c.queue.windows.values() {
         let Some(prev) = super::drain::passed(w, &clock, now) else {
@@ -122,7 +158,7 @@ fn windows(ctx: &Ctx) -> Vec<Finding> {
                     ),
                     "no drain ran in that opening",
                 )
-                .fix("`lt queue drain` inside the window, at its next opening"),
+                .fix("`lt queue drain` inside the window, at its next opening, or a unit from `lt queue drain --print-unit`"),
             );
         }
     }

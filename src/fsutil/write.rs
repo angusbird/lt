@@ -69,6 +69,35 @@ pub fn remove_dir_all(path: &Path) -> Result<()> {
     fs::remove_dir_all(path).map_err(|e| io(path, &e))
 }
 
+/// A log cut, in place, to its last `keep` bytes (from the first line that begins within them)
+/// once it is past `over`: the same file, so a writer holding it open for appending goes on
+/// writing to it. False where it was not past (or is not there).
+pub fn cut_to_tail(path: &Path, over: u64, keep: u64) -> Result<bool> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let Ok(m) = fs::metadata(path) else {
+        return Ok(false);
+    };
+    if m.len() <= over {
+        return Ok(false);
+    }
+    may_write_in(parent_of(path), path)?;
+    let mut f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| io(path, &e))?;
+    let mut tail = vec![];
+    f.seek(SeekFrom::Start(m.len().saturating_sub(keep)))
+        .and_then(|_| f.read_to_end(&mut tail))
+        .map_err(|e| io(path, &e))?;
+    let start = tail.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+    f.set_len(0)
+        .and_then(|()| f.seek(SeekFrom::Start(0)))
+        .and_then(|_| f.write_all(&tail[start..]))
+        .map_err(|e| io(path, &e))?;
+    Ok(true)
+}
+
 /// A directory moved by one rename, where the rule allows both ends (`lt state adopt`).
 pub fn rename_dir(from: &Path, to: &Path) -> Result<()> {
     may_write_in(parent_of(from), from)?;
@@ -302,24 +331,7 @@ impl Lock {
     /// made where it is not there, never followed through a link, and nothing is written
     /// into it (nothing reads it: the lock is the system's, on the open file).
     pub fn take(path: &Path, wait: Duration) -> Result<Option<Lock>> {
-        let dir = parent_of(path);
-        may_write_in(dir, path)?;
-        make_dir(dir)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
-            .map_err(|e| {
-                if e.raw_os_error() == Some(libc::ELOOP) {
-                    Error(format!(
-                        "{} is a link: lt takes its locks on files of its own, never through a link (remove it, and lt makes the file)",
-                        path.display()
-                    ))
-                } else {
-                    io(path, &e)
-                }
-            })?;
+        let file = Self::open(path)?;
         let start = Instant::now();
         loop {
             match file.try_lock() {
@@ -333,5 +345,35 @@ impl Lock {
                 Err(fs::TryLockError::Error(e)) => return Err(io(path, &e)),
             }
         }
+    }
+
+    /// Wait for the lock for as long as another holds it, asleep: the system wakes this one
+    /// when it is let go. The file as `take` makes it.
+    pub fn wait_for(path: &Path) -> Result<Lock> {
+        let file = Self::open(path)?;
+        file.lock().map_err(|e| io(path, &e))?;
+        Ok(Lock { _file: file })
+    }
+
+    /// The lock's file, made where it is not there, never followed through a link.
+    fn open(path: &Path) -> Result<File> {
+        let dir = parent_of(path);
+        may_write_in(dir, path)?;
+        make_dir(dir)?;
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|e| {
+                if e.raw_os_error() == Some(libc::ELOOP) {
+                    Error(format!(
+                        "{} is a link: lt takes its locks on files of its own, never through a link (remove it, and lt makes the file)",
+                        path.display()
+                    ))
+                } else {
+                    io(path, &e)
+                }
+            })
     }
 }

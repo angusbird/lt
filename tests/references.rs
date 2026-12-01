@@ -42,6 +42,10 @@ const NOT_OURS: &[(&str, &str)] = &[
         "config.toml",
         "the user's own configuration file, in their configuration directory",
     ),
+    (
+        "drain-wait.lock",
+        "the lock of `lt queue drain --wait`, which lt makes in the user's state",
+    ),
 ];
 
 /// Made-up names in one file's examples: the file, the name, and why.

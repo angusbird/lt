@@ -797,6 +797,21 @@ pub enum QueueCmd {
         /// One window alone
         #[arg(long, value_name = "NAME")]
         window: Option<String>,
+        /// Go on waiting, one a user: start each checkout's drain as its window opens, whatever
+        /// is held meanwhile (what a login item runs); stop it to end it
+        #[arg(long, conflicts_with = "window")]
+        wait: bool,
+        /// With --wait: where another waiter is going, stand by and take over when it ends,
+        /// rather than end (what the printed unit runs)
+        #[arg(long, requires = "wait")]
+        stand_by: bool,
+        /// Print a unit that keeps `--wait` going for you (launchd or systemd); it installs
+        /// nothing, and says where it goes and what loads it
+        #[arg(long, value_name = "launchd|systemd", conflicts_with_all = ["window", "wait"])]
+        print_unit: Option<String>,
+        /// This checkout as a drain would see it now, as JSON: what the waiter asks
+        #[arg(long, hide = true, conflicts_with_all = ["window", "wait", "print_unit"])]
+        look: bool,
     },
     /// A held run's output, as its drain kept it
     Log {

@@ -143,8 +143,47 @@ then; no plan made now can see that.
 they were held, `at_once` at a time, each as `lt run --queue` starts one (timed, kept in the
 record, waiting its turn in the queue). Outside the window it says when the window opens and
 starts nothing. It says each run as it starts and ends, exits 1 where one failed, and reads
-the list again before each start, so a run held or cancelled meanwhile is seen. Nothing starts
-a drain by itself yet: a person, or an agent, runs it inside the window.
+the list again before each start, so a run held or cancelled meanwhile is seen. A person, or
+an agent, may run it inside the window; `lt queue drain --wait` runs it for them.
+
+**`lt queue drain --wait`** goes on waiting, one a user (its lock, `drain-wait.lock`, in your
+state; a second refuses), and starts each checkout's drain as its window opens: one waiter for
+every project. It reads no configuration itself, wherever it is started: neither the
+checkout's it is started in nor a file of yours. At each look it asks each checkout
+with runs held, by a short `lt queue drain` started in its root under the configuration its
+runs were held under, all side by side within 30 seconds (one that says more than 256 KiB is
+stopped); where a window is open with runs to start, it starts
+`lt queue drain --window W` there, and goes on. One drain a window a checkout an opening, and
+another in the same opening only for a run held (or retried) after the last one started. It
+sleeps to the next opening, never more than five minutes, and reads everything again on waking,
+so a run held, a window added and a checkout new to your state are all seen (a second waiter
+ends at once, as a success, naming the first; one started with `--stand-by`, as the printed unit
+starts it, instead stands by, asleep, and takes over when the first ends, so a waiter you
+started by hand and then ended leaves the unit's going; one whose own `lt` is upgraded or moved under it says so and
+ends with a failure, so its unit starts the new one), and a laptop shut
+over an opening wakes into it (or past it: nothing is started, and the next opening drains).
+What it cannot drain it says once, and goes on: a checkout gone, not mounted or set aside, one
+whose configuration no longer reads or whose reader does not answer, one changed since it was
+allowed, a window a file not allowed sets. It prints a line as each drain starts; the drains
+print theirs. Its children are reaped as they end. Its log, where a login item sends it
+(`drain-wait.log` in your state), is cut to its last 256 KiB in place once past 1 MiB. Where
+the runs were held with `LINEAR_TIME_CONFIG` naming a file, that file is used alone, as at any
+use: the checkout's windows are that file's.
+
+**`lt queue drain --print-unit launchd|systemd`** prints a unit that keeps `--wait --stand-by`
+going for you (reading no configuration either): launchd's agent (`RunAtLoad`; `KeepAlive` on a failure) or systemd's user service
+(`Restart=on-failure`),
+running this `lt` by its full path, its words and its drains' appended to `drain-wait.log`. It
+carries `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` where they are set, so the waiter
+reads the same state, and never `LINEAR_TIME_CONFIG` (each checkout is read under the
+configuration its runs were held under); a comment in it says so. Stopping or restarting it stops
+no drain or held run that is going: each drain is started in a session of its own, and the unit
+says so (launchd's `AbandonProcessGroup`, systemd's `KillMode=process`); `lt queue cancel N
+--running` stops one. On Linux, logging out ends them all, as it ends every process of yours,
+unless lingering is enabled. It installs nothing: standard error says what it left out, where to save it, and the command that loads it (on Linux,
+`loginctl enable-linger` for runs while you are logged out; on macOS, full disk access where a
+checkout or your state is on a protected volume). `lt doctor` warns where runs are held and
+no waiter is going (a unit installed and not loaded runs none), never taking the waiter's lock.
 
 A window's `at_once` is the most the drain starts together; the queue's classes still decide how
 many actually run at once, so a held run may wait in the queue as any run does.

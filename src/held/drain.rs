@@ -589,7 +589,7 @@ pub fn cmd_log(c: &Config, id: &str) -> Result<()> {
 }
 
 /// A project file allowed and changed since: no agreement to drain under.
-fn changed_since_allowed(c: &Config) -> Result<()> {
+pub(super) fn changed_since_allowed(c: &Config) -> Result<()> {
     if let Some(f) = c.levels.files.iter().find(|f| f.changed_since_allowed) {
         bail!(
             "{} has changed since it was allowed, so its runs are not drained under it: read it, then `lt allow` (they stay held meanwhile)",
@@ -662,7 +662,7 @@ pub(super) fn passed(w: &Window, clock: &Clock, now: f64) -> Option<Opening> {
 
 /// Whether a held run left the queue unrun in this opening, by a drain's start (`until`,
 /// `leave`, `gave-up`): it waits for the next opening, and no drain of this one starts it.
-fn left_in(e: &Entry, o: Opening) -> bool {
+pub(super) fn left_in(e: &Entry, o: Opening) -> bool {
     let opening = json!(o.open);
     e.events.last().is_some_and(|ev| {
         ev.event == "left"

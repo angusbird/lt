@@ -1930,8 +1930,7 @@ fn a_half_written_run_is_named_by_doctor_and_removed_by_remove_half() {
 
 /// `lt doctor` says which runs are held, and that `lt queue drain` inside their window starts
 /// them (an info: nothing is wrong yet); when a window passed with runs held and no drain, it
-/// warns, until a drain has kept them left for that opening. It names no command this lt does
-/// not have.
+/// warns, until a drain has kept them left for that opening.
 #[test]
 fn doctor_says_which_runs_are_held_and_when_a_window_passed() {
     let p = project(NIGHT);
@@ -1944,7 +1943,14 @@ fn doctor_says_which_runs_are_held_and_when_a_window_passed() {
                 .is_some_and(|x| x.contains("1 run(s) held") && x.contains("lt queue drain"))),
         "{f:?}"
     );
-    assert!(!f.iter().any(|f| f["status"] == "warn"), "{f:?}");
+    // Inside its opening no window has passed (that nothing drains by itself here is
+    // `doctor_warns_where_nothing_drains_held_runs_by_itself`'s).
+    assert!(
+        !f.iter()
+            .any(|f| f["status"] == "warn"
+                && f["what"].as_str().is_some_and(|x| x.contains("passed"))),
+        "{f:?}"
+    );
     let f = doctor_says(&p, PAST_UNTIL, "held.windows");
     assert!(
         f.iter().any(|f| f["status"] == "warn"
@@ -1952,11 +1958,6 @@ fn doctor_says_which_runs_are_held_and_when_a_window_passed() {
                 .as_str()
                 .is_some_and(|x| x.contains("night") && x.contains("passed"))),
         "{f:?}"
-    );
-    let all = format!("{f:?}");
-    assert!(
-        !all.contains("--wait") && !all.contains("--print-unit"),
-        "{all}"
     );
     at(&p, PAST_UNTIL, &["queue", "drain"]);
     let f = doctor_says(&p, PAST_UNTIL, "held.windows");
@@ -2598,4 +2599,612 @@ fn doctor_names_a_directory_left_being_removed() {
                 .is_some_and(|x| x.contains(&left.display().to_string()))),
         "{f:?}"
     );
+}
+
+// `lt queue drain --wait`: one a user, a look every 0.2 s in a debug build given `LT_TEST_WAIT`,
+// on the tests' file clock, which the test moves between its looks.
+
+/// Hold a run of `ci` at the moment `now` (its last hold is then, as a run held while the waiter
+/// goes is), in `dir` (the project's root where None), with `vars`.
+fn hold_at(
+    p: &Project,
+    dir: Option<&std::path::Path>,
+    now: &str,
+    line: &str,
+    vars: &[(&str, &str)],
+) {
+    let mut c = p.command(&["queue", "hold", "--for", "x", "ci", "--", "sh", "-c", line]);
+    c.current_dir(dir.map_or_else(|| p.path(), std::path::Path::to_path_buf))
+        .env("LINEAR_TIME_TEST_NOW", now)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in vars {
+        c.env(k, v);
+    }
+    let o = finish(c.spawn().unwrap());
+    assert_eq!(o.code, 0, "{}", o.stderr);
+}
+
+/// Another checkout beside the project, sharing its user's state: a directory of its own under
+/// the project's (a root of its own, so the project's file is never read there) with this
+/// configuration, its file allowed. Its commands run as `at_in` runs them.
+fn other_checkout(p: &Project, name: &str, config: &str) -> std::path::PathBuf {
+    let dir = p.path().join(name);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("linear-time.toml"),
+        format!("root = true\n{config}"),
+    )
+    .unwrap();
+    let o = at_in(p, &dir, "2031-03-04T10:00:00Z", &["allow", "--yes"]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    dir
+}
+
+/// The waiter, started on the file clock `clock`, its looks counted beside `file`.
+fn waiter(p: &Project, clock: &str, file: &std::path::Path, vars: &[(&str, &str)]) -> Child {
+    let mut all = vec![("LT_TEST_WAIT", file.to_str().unwrap())];
+    all.extend_from_slice(vars);
+    spawn_with(p, clock, &["queue", "drain", "--wait"], &all)
+}
+
+/// The waiter's looks so far.
+fn looks(file: &std::path::Path) -> u32 {
+    std::fs::read_to_string(format!("{}.looks", file.display()))
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Waits until the waiter has looked `n` more times.
+fn after_looks(file: &std::path::Path, n: u32) {
+    let k = looks(file);
+    until("the waiter's looks", || looks(file) >= k + n);
+}
+
+/// The waiter told to end, and what it said.
+fn stop_waiter(file: &std::path::Path, w: Child) -> Out {
+    std::fs::write(file, "").unwrap();
+    finish(w)
+}
+
+fn ended(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("trace"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.ends_with("ended"))
+        .map(String::from)
+        .collect()
+}
+
+/// `--wait` starts nothing before an opening; at it, one drain of the window starts what was
+/// held while it slept, and another in the same opening only for a run held after that drain
+/// started; a window added (and allowed) while it goes is drained at its own opening.
+#[test]
+fn wait_drains_each_window_at_its_opening_whatever_was_held_while_it_slept() {
+    let p = project(NIGHT);
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    let file = p.path().join("wait");
+    let w = waiter(&p, &clock, &file, &[]);
+    after_looks(&file, 2);
+    hold(&p, "x", &traced("x"));
+    hold(&p, "y", &traced("y"));
+    after_looks(&file, 3);
+    assert!(trace(&p).is_empty(), "nothing before its opening");
+    set_clock(&p, IN_NIGHT);
+    until("x and y", || ended(&p.path()).len() == 2);
+    after_looks(&file, 3);
+    set_clock(&p, "2031-03-05T00:20:00Z");
+    hold_at(&p, None, "2031-03-05T00:20:00Z", &traced("z"), &[]);
+    until("z", || ended(&p.path()).len() == 3);
+    std::fs::write(
+        p.path().join("linear-time.toml"),
+        format!("root = true\n{NIGHT}[queue.windows.day]\nfrom = \"12:00\"\nuntil = \"13:00\"\n"),
+    )
+    .unwrap();
+    p.ok(&["allow", "--yes"]);
+    let mut c = p.command(&[
+        "queue",
+        "hold",
+        "--window",
+        "day",
+        "--for",
+        "d",
+        "ci",
+        "--",
+        "sh",
+        "-c",
+        &traced("d"),
+    ]);
+    c.env("LINEAR_TIME_TEST_NOW", "2031-03-05T00:30:00Z");
+    assert!(c.status().unwrap().success());
+    after_looks(&file, 3);
+    assert_eq!(ended(&p.path()).len(), 3, "day's run waits for its opening");
+    set_clock(&p, "2031-03-05T12:10:00Z");
+    until("d", || ended(&p.path()).len() == 4);
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let starts = o
+        .stdout
+        .lines()
+        .filter(|l| l.contains("started the drain"))
+        .count();
+    assert_eq!(starts, 3, "{}", o.stdout);
+}
+
+/// The clock jumping past a whole opening while the waiter sleeps starts nothing; the next
+/// opening drains.
+#[test]
+fn wait_past_an_opening_starts_nothing_and_the_next_drains() {
+    let p = project(NIGHT);
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    hold(&p, "x", &traced("x"));
+    let file = p.path().join("wait");
+    let w = waiter(&p, &clock, &file, &[]);
+    after_looks(&file, 2);
+    set_clock(&p, PAST_UNTIL);
+    after_looks(&file, 3);
+    assert!(trace(&p).is_empty(), "{:?}", trace(&p));
+    set_clock(&p, NEXT_NIGHT);
+    until("x", || ended(&p.path()).len() == 1);
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+}
+
+/// A run whose start fails before its command (a test's failure at the step that enters its
+/// directory) is held again, and is still startable in the opening: the waiter starts no second
+/// drain for it in that opening however often it looks, and tries it again at the next.
+#[test]
+fn wait_starts_a_run_whose_start_failed_once_an_opening() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    let file = p.path().join("wait");
+    let w = waiter(&p, &clock, &file, &[("LT_TEST_HELD_FAIL", "enter")]);
+    after_looks(&file, 2);
+    let failed = |p: &Project| {
+        events(p, 1)
+            .iter()
+            .filter(|e| e["event"] == "left" && e["why"] == "failed")
+            .count()
+    };
+    set_clock(&p, IN_NIGHT);
+    until("its first start failed", || failed(&p) == 1);
+    after_looks(&file, 15);
+    assert_eq!(failed(&p), 1, "{:?}", events(&p, 1));
+    set_clock(&p, NEXT_NIGHT);
+    until("tried again at the next opening", || failed(&p) == 2);
+    after_looks(&file, 15);
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(failed(&p), 2, "{:?}", events(&p, 1));
+    assert!(trace(&p).is_empty(), "{:?}", trace(&p));
+    let starts = o
+        .stdout
+        .lines()
+        .filter(|l| l.contains("started the drain"))
+        .count();
+    assert_eq!(starts, 2, "{}", o.stdout);
+}
+
+/// The waiter reads no checkout's configuration, nor any configuration file: started inside a
+/// checkout whose file no longer reads, it goes on (and so does `--print-unit`), where every
+/// other command there refuses.
+#[test]
+fn wait_and_print_unit_read_no_configuration_where_they_are_started() {
+    let p = project(NIGHT);
+    std::fs::write(p.path().join("linear-time.toml"), "root = true\n[queue\n").unwrap();
+    let o = at(&p, "2031-03-04T23:00:00Z", &["queue", "held"]);
+    assert_eq!(o.code, 2, "the file is broken: {}{}", o.stdout, o.stderr);
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    let file = p.path().join("wait");
+    std::fs::write(&file, "").unwrap();
+    let o = finish(waiter(&p, &clock, &file, &[]));
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(looks(&file), 1, "{}{}", o.stdout, o.stderr);
+    for kind in ["launchd", "systemd"] {
+        let o = at(
+            &p,
+            "2031-03-04T23:00:00Z",
+            &["queue", "drain", "--print-unit", kind],
+        );
+        assert_eq!(o.code, 0, "{kind}: {}{}", o.stdout, o.stderr);
+    }
+}
+
+/// A waiter started with `--stand-by` (as the printed unit starts it), where another holds the
+/// lock, does not end: it stands by, looking at nothing, and when that one ends it takes the
+/// lock, names itself in `drain-wait.pid` and drains the next opening.
+#[test]
+fn a_waiter_standing_by_takes_over_when_the_one_going_ends() {
+    let p = project(NIGHT);
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    let first = p.path().join("wait-first");
+    let a = waiter(&p, &clock, &first, &[]);
+    after_looks(&first, 1);
+    hold(&p, "x", &traced("x"));
+    let second = p.path().join("wait-second");
+    let mut b = spawn_with(
+        &p,
+        &clock,
+        &["queue", "drain", "--wait", "--stand-by"],
+        &[("LT_TEST_WAIT", second.to_str().unwrap())],
+    );
+    after_looks(&first, 5);
+    assert!(b.try_wait().unwrap().is_none(), "it stands by");
+    assert_eq!(looks(&second), 0, "it looks at nothing while it stands by");
+    let o = stop_waiter(&first, a);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    after_looks(&second, 1);
+    let pid =
+        std::fs::read_to_string(p.path().join(".user-state/linear-time/drain-wait.pid")).unwrap();
+    assert!(pid.contains(&format!("\"pid\":{}", b.id())), "{pid}");
+    set_clock(&p, IN_NIGHT);
+    until("x", || ended(&p.path()).len() == 1);
+    let o = stop_waiter(&second, b);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stdout.contains("stands by"), "{}", o.stdout);
+    assert!(o.stdout.contains("started the drain"), "{}", o.stdout);
+}
+
+/// Two checkouts whose runs were held under two configurations (each window set in the file
+/// `LINEAR_TIME_CONFIG` named, used alone): one waiter, with neither, reads each checkout under
+/// its own, and drains both.
+#[test]
+fn wait_reads_each_checkout_under_the_configuration_its_runs_were_held_under() {
+    let p = project("[time]\nzone = \"UTC\"\n");
+    let b = other_checkout(&p, "b", "[time]\nzone = \"UTC\"\n");
+    // A file named by LINEAR_TIME_CONFIG is used alone, as its own checkout's: each in its root.
+    let conf = |dir: &std::path::Path, name: &str| {
+        let f = dir.join(format!("{name}.toml"));
+        std::fs::write(&f, NIGHT).unwrap();
+        f.display().to_string()
+    };
+    let (ca, cb) = (conf(&p.path(), "conf-a"), conf(&b, "conf-b"));
+    hold_at(
+        &p,
+        None,
+        "2031-03-04T10:00:00Z",
+        &traced("a"),
+        &[("LINEAR_TIME_CONFIG", &ca)],
+    );
+    hold_at(
+        &p,
+        Some(&b),
+        "2031-03-04T10:00:00Z",
+        &traced("b"),
+        &[("LINEAR_TIME_CONFIG", &cb)],
+    );
+    let clock = clock_file(&p, IN_NIGHT);
+    let file = p.path().join("wait");
+    let w = waiter(&p, &clock, &file, &[]);
+    until("both", || {
+        ended(&p.path()).len() == 1 && ended(&b).len() == 1
+    });
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+}
+
+/// A checkout whose root is gone, one whose configuration no longer reads, and one whose reader
+/// hangs (killed past its limit) are each said once, however many looks, while the project's
+/// window drains; one whose file changed since it was allowed is skipped, said once.
+#[test]
+fn wait_says_each_checkout_it_cannot_drain_once_and_drains_the_rest() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let gone = other_checkout(&p, "gone", NIGHT);
+    let broken = other_checkout(&p, "broken", NIGHT);
+    let hangs = other_checkout(&p, "hangs", NIGHT);
+    let changed = other_checkout(&p, "changed", NIGHT);
+    for d in [&gone, &broken, &hangs, &changed] {
+        hold_at(&p, Some(d), "2031-03-04T10:00:00Z", &traced("o"), &[]);
+    }
+    std::fs::remove_dir_all(&gone).unwrap();
+    std::fs::write(
+        broken.join("linear-time.toml"),
+        "root = true\n[queue.windows.night\n",
+    )
+    .unwrap();
+    std::fs::write(
+        changed.join("linear-time.toml"),
+        format!("root = true\n{NIGHT}# changed\n"),
+    )
+    .unwrap();
+    let clock = clock_file(&p, IN_NIGHT);
+    let file = p.path().join("wait");
+    let hang = hangs.display().to_string();
+    let w = waiter(
+        &p,
+        &clock,
+        &file,
+        &[("LT_TEST_LOOK_HANG", &hang), ("LT_TEST_LOOK_LIMIT", "1")],
+    );
+    until("x", || ended(&p.path()).len() == 1);
+    after_looks(&file, 4);
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let said = format!("{}{}", o.stdout, o.stderr);
+    for d in [&gone, &broken, &hangs, &changed] {
+        let name = d.display().to_string();
+        let n = said.lines().filter(|l| l.contains(&name)).count();
+        assert_eq!(n, 1, "{name} said once: {said}");
+        assert!(ended(d).is_empty(), "{name}");
+    }
+}
+
+/// A reader's words are read as they come: one that says more than a pipe holds (200 KB of
+/// warnings, say) still answers, and its checkout is drained; one that says more than the waiter
+/// keeps (256 KiB) is stopped, and said to have printed too much, never to have hung.
+#[test]
+fn wait_reads_a_readers_words_as_they_come_and_stops_one_that_says_too_much() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let clock = clock_file(&p, IN_NIGHT);
+    let file = p.path().join("wait");
+    let w = waiter(
+        &p,
+        &clock,
+        &file,
+        &[
+            ("LT_TEST_LOOK_NOISE", "200000"),
+            ("LT_TEST_LOOK_LIMIT", "5"),
+        ],
+    );
+    until("x", || ended(&p.path()).len() == 1);
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    hold_at(&p, None, IN_NIGHT, &traced("y"), &[]);
+    let file = p.path().join("wait-2");
+    let w = waiter(
+        &p,
+        &clock,
+        &file,
+        &[
+            ("LT_TEST_LOOK_NOISE", "400000"),
+            ("LT_TEST_LOOK_LIMIT", "5"),
+        ],
+    );
+    after_looks(&file, 2);
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(said.contains("printed more than 256 KiB"), "{said}");
+    assert!(!said.contains("did not answer"), "{said}");
+    assert_eq!(ended(&p.path()).len(), 1, "y waits");
+}
+
+/// The checkouts of a look are asked side by side, under the one time limit: three whose
+/// readers hang are all asked at once, so a look costs the limit once, not once a checkout.
+#[test]
+fn wait_asks_the_checkouts_of_a_look_side_by_side() {
+    let p = project(NIGHT);
+    let dirs: Vec<std::path::PathBuf> = ["a", "b", "c"]
+        .iter()
+        .map(|n| other_checkout(&p, n, NIGHT))
+        .collect();
+    for d in &dirs {
+        hold_at(&p, Some(d), "2031-03-04T10:00:00Z", &traced("o"), &[]);
+    }
+    let hanging = std::env::join_paths(&dirs).unwrap();
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    let file = p.path().join("wait");
+    let w = waiter(
+        &p,
+        &clock,
+        &file,
+        &[
+            ("LT_TEST_LOOK_HANG", hanging.to_str().unwrap()),
+            ("LT_TEST_LOOK_LIMIT", "20"),
+        ],
+    );
+    let hung =
+        |d: &std::path::PathBuf| std::path::PathBuf::from(format!("{}.hung", d.display())).exists();
+    until("a reader asked", || dirs.iter().any(hung));
+    let first = Instant::now();
+    until("all three asked", || dirs.iter().all(hung));
+    assert!(
+        first.elapsed() < Duration::from_secs(10),
+        "asked one after another: {:?}",
+        first.elapsed()
+    );
+    for d in &dirs {
+        std::fs::write(format!("{}.release", d.display()), "").unwrap();
+    }
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+}
+
+/// One waiter a user: a second ends at once, as a success, naming the first. Its log, past 1 MiB, is cut to
+/// its last 256 KiB in place (the same file, which the unit holds open for appending).
+#[test]
+fn wait_is_one_a_user_and_cuts_its_log_in_place() {
+    use std::os::unix::fs::MetadataExt;
+    let p = project(NIGHT);
+    let log = p.path().join(".user-state/linear-time/drain-wait.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let mut text = "a line of the log\n".repeat(70_000);
+    text.push_str("the last line\n");
+    std::fs::write(&log, &text).unwrap();
+    let ino = std::fs::metadata(&log).unwrap().ino();
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    let file = p.path().join("wait");
+    let w = waiter(&p, &clock, &file, &[]);
+    after_looks(&file, 2);
+    // A second ends at once, and as a success (a unit restarts only a failure), naming the first.
+    let o = at(&p, "2031-03-04T23:00:00Z", &["queue", "drain", "--wait"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(said.contains(&format!("pid {}", w.id())), "{said}");
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let m = std::fs::metadata(&log).unwrap();
+    assert_eq!(m.ino(), ino, "cut in place");
+    assert!(m.len() <= 256 * 1024, "{}", m.len());
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .ends_with("the last line\n")
+    );
+}
+
+/// `--print-unit launchd` and `systemd` print a unit that keeps this lt's `lt queue drain
+/// --wait` going, by its full path, its words appended to the waiter's log in the user's state,
+/// carrying `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` as they are set and never
+/// `LINEAR_TIME_CONFIG` (standard error says it was left out, and why). It installs nothing.
+#[test]
+fn print_unit_prints_a_unit_for_the_waiter_and_installs_nothing() {
+    let p = project(NIGHT);
+    let exe = env!("CARGO_BIN_EXE_lt");
+    let state = p.path().join(".user-state").display().to_string();
+    let log = p
+        .path()
+        .join(".user-state/linear-time/drain-wait.log")
+        .display()
+        .to_string();
+    let named = p.path().join("linear-time.toml").display().to_string();
+    let launchd = vec![
+        format!("<string>{exe}</string>"),
+        "<string>--wait</string>\n    <string>--stand-by</string>".to_string(),
+        "<key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>".to_string(),
+        "<key>AbandonProcessGroup</key>\n  <true/>".to_string(),
+        "<string>linear-time.drain-wait</string>".to_string(),
+        format!("<string>{log}</string>"),
+        format!("<key>XDG_STATE_HOME</key>\n      <string>{state}</string>"),
+    ];
+    let systemd = vec![
+        format!("ExecStart={exe} queue drain --wait --stand-by"),
+        "KillMode=process".to_string(),
+        "Restart=on-failure".to_string(),
+        format!("StandardOutput=append:{log}"),
+        format!("Environment=\"XDG_STATE_HOME={state}\""),
+        "WantedBy=default.target".to_string(),
+    ];
+    for (kind, must) in [("launchd", launchd), ("systemd", systemd)] {
+        let o = finish(
+            p.command(&["queue", "drain", "--print-unit", kind])
+                .env("LINEAR_TIME_CONFIG", &named)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        for m in must {
+            assert!(o.stdout.contains(&m), "{kind}: {m}\n{}", o.stdout);
+        }
+        assert!(!o.stdout.contains(&named), "{}", o.stdout);
+        assert!(o.stderr.contains("LINEAR_TIME_CONFIG"), "{}", o.stderr);
+    }
+    for unit in [
+        ".home/Library/LaunchAgents/linear-time.drain-wait.plist",
+        ".user-config/systemd/user/linear-time-drain-wait.service",
+    ] {
+        assert!(!p.path().join(unit).exists(), "{unit}");
+    }
+}
+
+/// Doctor: runs held and no waiter going (the one its pid file names, living as recorded) is a
+/// warning whose fix is `--print-unit`, the same whether a unit of lt's is missing or installed
+/// and not running; with a waiter going the held runs are said alone. It never takes the
+/// waiter's lock to look.
+#[test]
+fn doctor_warns_where_nothing_drains_held_runs_by_itself() {
+    let p = project(NIGHT);
+    hold(&p, "x", &traced("x"));
+    let warned = |p: &Project| {
+        doctor_says(p, IN_NIGHT, "held.windows").iter().any(|f| {
+            f["status"] == "warn"
+                && f["fix"]
+                    .as_str()
+                    .is_some_and(|x| x.contains("lt queue drain --print-unit"))
+        })
+    };
+    assert!(warned(&p));
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    let file = p.path().join("wait");
+    let w = waiter(&p, &clock, &file, &[]);
+    after_looks(&file, 1);
+    assert!(!warned(&p), "a waiter going");
+    let o = stop_waiter(&file, w);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    for unit in [
+        ".home/Library/LaunchAgents/linear-time.drain-wait.plist",
+        ".user-config/systemd/user/linear-time-drain-wait.service",
+    ] {
+        let f = p.path().join(unit);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "made by the test").unwrap();
+    }
+    assert!(
+        warned(&p),
+        "a unit installed and not running warns as a missing one does"
+    );
+}
+
+/// Stopping the waiter stops nothing that is going (as a unit's stop does: its whole process
+/// group signalled): the drain it started, and that drain's run, go on to their end, since each
+/// drain is started in a session of its own.
+#[test]
+fn a_drain_and_its_run_outlive_the_waiter_stopped() {
+    use std::os::unix::process::CommandExt;
+    let p = project(NIGHT);
+    hold(&p, "x", &gated("x"));
+    let clock = clock_file(&p, IN_NIGHT);
+    let file = p.path().join("wait");
+    let mut c = p.command(&["queue", "drain", "--wait"]);
+    c.env("LINEAR_TIME_TEST_NOW", &clock)
+        .env("LT_TEST_WAIT", &file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let mut w = c.spawn().unwrap();
+    until("the run going", || {
+        events(&p, 1).iter().any(|e| e["event"] == "group")
+    });
+    let ok = p
+        .program("kill")
+        .args(["-TERM", "--", &format!("-{}", w.id())])
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let _ = w.wait();
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    until("the run ended, the waiter stopped", || {
+        ended(&p.path()).len() == 1
+    });
+    until("its end kept", || {
+        events(&p, 1)
+            .iter()
+            .any(|e| e["event"] == "ended" && e["exit"] == 0)
+    });
+}
+
+/// A waiter whose own program is gone or replaced under it (lt upgraded, or moved) can start
+/// no drain with it: it says so once and ends with a failure, so its unit starts the new lt.
+#[test]
+fn a_waiter_whose_program_is_gone_ends_with_a_failure() {
+    let p = project(NIGHT);
+    let copy = p.path().join("lt-copy");
+    std::fs::copy(env!("CARGO_BIN_EXE_lt"), &copy).unwrap();
+    let clock = clock_file(&p, "2031-03-04T23:00:00Z");
+    let file = p.path().join("wait");
+    let w = p
+        .program(&copy)
+        .args(["queue", "drain", "--wait"])
+        .env("LINEAR_TIME_TEST_NOW", &clock)
+        .env("LT_TEST_WAIT", &file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    after_looks(&file, 1);
+    std::fs::rename(&copy, p.path().join("lt-moved")).unwrap();
+    let o = finish(w);
+    assert_ne!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(said.contains("gone or replaced"), "{said}");
 }

@@ -30,6 +30,7 @@ pub mod drain;
 pub mod plan;
 #[cfg(test)]
 mod tests;
+pub mod wait;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -361,6 +362,43 @@ pub fn group_provable(group: Option<(i64, Option<u64>)>) -> Option<i64> {
         Some((g, Some(g0))) if g > 1 && fsutil::group_lives(g, Some(g0)) => Some(g),
         _ => None,
     }
+}
+
+/// The name of the unit `lt queue drain --print-unit` prints: launchd's label, and systemd's
+/// service's name without `.service`.
+pub const UNIT_LABEL: &str = "linear-time.drain-wait";
+pub const UNIT_SERVICE: &str = "linear-time-drain-wait";
+/// launchd's agent, under the home; systemd's user service, under `$XDG_CONFIG_HOME`.
+const LAUNCHD_AT: &str = "Library/LaunchAgents/linear-time.drain-wait.plist";
+const SYSTEMD_AT: &str = "systemd/user/linear-time-drain-wait.service";
+
+/// Where launchd's agent (`launchd`) or systemd's user service is installed.
+pub fn unit_place(launchd: bool) -> Option<PathBuf> {
+    if launchd {
+        crate::fsutil::home().map(|h| h.join(LAUNCHD_AT))
+    } else {
+        crate::fsutil::xdg("XDG_CONFIG_HOME", ".config").map(|c| c.join(SYSTEMD_AT))
+    }
+}
+
+/// Beside the waiter's lock, the waiter that holds it: its pid and when it started, so doctor
+/// asks whether it lives without taking the lock.
+pub fn wait_pid() -> Option<PathBuf> {
+    crate::fsutil::xdg("XDG_STATE_HOME", ".local/state")
+        .map(|d| d.join("linear-time/drain-wait.pid"))
+}
+
+/// The user's lock of `lt queue drain --wait`, one a user: `$XDG_STATE_HOME/linear-time/drain-wait.lock`.
+pub fn wait_lock() -> Option<PathBuf> {
+    crate::fsutil::xdg("XDG_STATE_HOME", ".local/state")
+        .map(|d| d.join("linear-time/drain-wait.lock"))
+}
+
+/// The log of `lt queue drain --wait` and the drains it starts, which a unit of lt's appends
+/// to: `$XDG_STATE_HOME/linear-time/drain-wait.log`; the waiter keeps it bounded.
+pub fn wait_log() -> Option<PathBuf> {
+    crate::fsutil::xdg("XDG_STATE_HOME", ".local/state")
+        .map(|d| d.join("linear-time/drain-wait.log"))
 }
 
 /// The held runs' directory in the checkout's state.

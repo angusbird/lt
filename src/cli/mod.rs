@@ -80,6 +80,7 @@ pub fn main() -> ExitCode {
         quit_quietly_on_a_closed_pipe();
     }
     if !matches!(cli.cmd, Cmd::Completions { .. })
+        && !reads_no_configuration(&cli.cmd)
         && let Ok(c) = crate::config::load(false)
     {
         let day = c
@@ -95,6 +96,24 @@ pub fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// The waiter and its unit read no configuration, wherever they are started: each checkout is
+/// asked by a reader started in its root.
+fn reads_no_configuration(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::Queue {
+            cmd: Some(
+                QueueCmd::Drain { wait: true, .. }
+                    | QueueCmd::Drain {
+                        print_unit: Some(_),
+                        ..
+                    }
+            ),
+            ..
+        }
+    )
 }
 
 /// `lt config | head` should end quietly when `head` has read enough, as any command-line
@@ -362,6 +381,22 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     "--queue NAME is no word of hold, held, show, cancel, retry, drain or log: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
                 );
             }
+            // The waiter and its unit read no configuration: each checkout is asked by a reader.
+            #[cfg(feature = "held")]
+            if let QueueCmd::Drain {
+                wait,
+                stand_by,
+                print_unit,
+                ..
+            } = &cmd
+            {
+                if let Some(kind) = print_unit {
+                    return crate::held::wait::cmd_print_unit(kind);
+                }
+                if *wait {
+                    return crate::held::wait::cmd_wait(*stand_by);
+                }
+            }
             let c = config::load(false)?;
             let clock = c.clock()?;
             match cmd {
@@ -459,8 +494,11 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     crate::held::commands::cmd_retry(&c, &id, by.as_deref())?;
                 }
                 #[cfg(feature = "held")]
-                QueueCmd::Drain { window } => {
+                QueueCmd::Drain { window, look, .. } => {
                     let c = config::load(true)?;
+                    if look {
+                        return crate::held::wait::cmd_look(&c);
+                    }
                     return crate::held::drain::cmd_drain(&c, window.as_deref());
                 }
                 #[cfg(feature = "held")]

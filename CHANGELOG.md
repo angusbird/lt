@@ -45,6 +45,16 @@ keeps are what a version number promises.
   of the one going. `lt doctor` says which runs are held for a window, when a window passed
   with runs held and no drain, which runs are half written or left for good, and when a run
   ended while processes of its command still run (reported, never killed).
+- **Drains started by themselves:** `lt queue drain --wait` goes on waiting, one a user, and
+  starts each checkout's drain as its window opens, whatever is held meanwhile. It asks each
+  checkout with runs held by a short reader in its root, under the configuration its runs were
+  held under, all side by side within one time limit (a reader that says too much is stopped),
+  says once what it cannot drain and goes on, sleeps to
+  the next opening (five minutes at most), reaps its children and keeps its log bounded.
+  It reads no configuration itself, wherever it is started.
+  `lt queue drain --print-unit launchd|systemd` prints a unit that keeps it going (it installs
+  nothing; its waiter, `--stand-by`, waits where one started by hand is going and takes over
+  when that one ends), and `lt doctor` warns where runs are held and nothing is set to drain them.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

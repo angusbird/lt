@@ -392,6 +392,30 @@ const LET_BY: &[(&str, &str, usize, &str)] = &[
         "a configured path, resolved against the file's directory",
     ),
     (
+        "held/wait.rs",
+        "PathBuf::from(&st.record.root)",
+        1,
+        "a checkout's root as its record in the user's state keeps it (the real path lt wrote there), a directory a child is started in, never written under",
+    ),
+    (
+        "held/wait.rs",
+        "format!(\"{}.looks\", f.display())",
+        1,
+        "a test's count of the waiter's looks beside the file the test named, in a debug build alone",
+    ),
+    (
+        "held/wait.rs",
+        "format!(\"{}.hung\", c.root.display())",
+        1,
+        "a test's hung reader says so beside the checkout the test named, in a debug build alone",
+    ),
+    (
+        "held/wait.rs",
+        "format!(\"{}.release\", c.root.display())",
+        1,
+        "the file a test makes to let its hung reader go, beside the checkout it named, in a debug build alone",
+    ),
+    (
         "held/drain.rs",
         "format!(\"{file}.ready\")",
         1,
