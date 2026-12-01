@@ -155,8 +155,20 @@ pub(super) enum Cmd {
         queue: QueueFlags,
         #[command(flatten)]
         background: BackgroundFlags,
+        /// Start the run held for later as #N, now, in place of a kind and a command (what a
+        /// drain does for each of a window's runs)
+        #[arg(long, value_name = "N", hide = true, conflicts_with_all = ["kind", "units", "note", "stamp"])]
+        held_run: Option<String>,
+        /// The drain's own: which drain starts it (`drain:WINDOW`), kept in its history, which
+        /// then reads that its window's `until` holds for it; not given, a person by hand
+        #[arg(long, value_name = "WHO", hide = true, requires = "held_run")]
+        held_by: Option<String>,
         /// The command, after --
-        #[arg(last = true, required = true, value_name = "COMMAND")]
+        #[arg(
+            last = true,
+            required_unless_present = "held_run",
+            value_name = "COMMAND"
+        )]
         command: Vec<String>,
     },
     /// The queue: what is running and waiting through it, and the machine's load and free disk
@@ -757,6 +769,21 @@ pub enum QueueCmd {
         /// Who cancels it, kept with it
         #[arg(long, value_name = "NAME")]
         by: Option<String>,
+        /// Set aside a run this lt cannot read whole (a later lt's): it no longer counts as held
+        #[arg(long)]
+        force: bool,
+    },
+    /// Start the window's held runs now, in their order, `at_once` at a time, if it is open
+    /// (else say when it opens): each as `lt run` runs one, its output kept for `lt queue log`
+    Drain {
+        /// One window alone
+        #[arg(long, value_name = "NAME")]
+        window: Option<String>,
+    },
+    /// A held run's output, as its drain kept it
+    Log {
+        /// Its number (`3` or `#3`)
+        id: String,
     },
 }
 

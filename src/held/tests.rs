@@ -31,6 +31,7 @@ fn entry(id: u64, kind: &str) -> Entry {
             event: "held".into(),
             t: 0.0,
             by: None,
+            more: serde_json::Map::new(),
         }],
     }
 }
@@ -133,6 +134,7 @@ fn a_state_is_the_fold_of_its_events_and_an_unknown_one_leaves_it_alone() {
         event: e.into(),
         t: 0.0,
         by: None,
+        more: serde_json::Map::new(),
     };
     assert_eq!(super::state_of(&[ev("held")]), State::Held);
     let s = super::state_of(&[ev("held"), ev("started")]);
@@ -246,4 +248,54 @@ fn a_time_of_day_is_two_digits_each() {
     for bad in ["+1:30", "8:30", "08:3", "-1:30", "08:+3", "24:00", "08:60"] {
         assert_eq!(time_of_day(bad), None, "{bad}");
     }
+}
+
+/// The fold: a `left` whose reason keeps the run held (`until`, `leave`, `gave-up`, `failed`)
+/// holds it again; `outside` and `gone` end it; `group` changes nothing.
+#[test]
+fn a_left_that_keeps_it_holds_it_and_its_group_changes_nothing() {
+    let ev = |name: &str, why: Option<&str>| {
+        let mut more = serde_json::Map::new();
+        if let Some(w) = why {
+            more.insert("why".into(), w.into());
+        }
+        Event {
+            event: name.into(),
+            t: 0.0,
+            by: None,
+            more,
+        }
+    };
+    for why in super::AGAIN {
+        let s = super::state_of(&[ev("held", None), ev("left", Some(why))]);
+        assert_eq!(s, State::Held, "{why}");
+    }
+    for why in ["outside", "gone"] {
+        let s = super::state_of(&[ev("held", None), ev("left", Some(why))]);
+        assert_eq!(s, State::Left, "{why}");
+    }
+    let s = super::state_of(&[ev("held", None), ev("running", None), ev("group", None)]);
+    assert_eq!(s, State::Running);
+}
+
+/// A claim is exclusive of itself, whatever was read before it: with a claim already in the
+/// way, another is refused and the first is left as it was.
+#[test]
+fn a_claim_in_the_way_refuses_another() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("held/1")).unwrap();
+    let claim = |pid| super::drain::Claim {
+        pid,
+        pid_start: None,
+        host: "h".into(),
+        t: 0.0,
+        by: "hand".into(),
+    };
+    assert!(super::drain::take_claim(d.path(), 1, &claim(1)).unwrap());
+    let first = std::fs::read_to_string(d.path().join("held/1/claim.json")).unwrap();
+    assert!(!super::drain::take_claim(d.path(), 1, &claim(2)).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(d.path().join("held/1/claim.json")).unwrap(),
+        first
+    );
 }

@@ -248,6 +248,43 @@ fn writes_go_through_fsutil() {
     );
 }
 
+/// lt's own variables that a held run's starter gives over the process's
+/// (`LINEAR_TIME_CONFIG`, `LINEAR_TIME_GROUP`, `LINEAR_TIME_DEPTH`) are read through
+/// `crate::own_var` alone, which `src/lib.rs` keeps: a read past it would see the starter's
+/// value, not the run's, and decide by it (which configuration is named, and so trusted).
+#[test]
+fn lts_own_variables_are_read_through_own_var_alone() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![];
+    sources(&src, &mut files);
+    assert!(files.len() > 10, "the source is found");
+    let own = [
+        "ENV_CONFIG",
+        "LINEAR_TIME_CONFIG",
+        "LINEAR_TIME_GROUP",
+        "LINEAR_TIME_DEPTH",
+    ];
+    let mut found = vec![];
+    for f in files {
+        if f == src.join("lib.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f).unwrap();
+        for (n, line) in outside_tests(&text) {
+            if (line.contains("env::var(") || line.contains("env::var_os("))
+                && own.iter().any(|v| line.contains(v))
+            {
+                found.push(format!("{}:{n}: {}", f.display(), line.trim()));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "lt's own variables read past `crate::own_var`:\n{}",
+        found.join("\n")
+    );
+}
+
 /// A writing function imported by name (in braces or alone, over several lines) or a file
 /// opened by `File::options` is found as `fs::write` is.
 #[test]
@@ -318,9 +355,15 @@ const LET_BY: &[(&str, &str, usize, &str)] = &[
     // `name.rs`'s own short list: where a checked name becomes a path, and nowhere else.
     (
         "name.rs",
+        "PathBuf::from(text)",
+        1,
+        "an `InsideDir` being checked: its parts are read before it is kept, and refused unless each is plain",
+    ),
+    (
+        "name.rs",
         "dir.join(&self.0)",
-        2,
-        "a `Name`'s text (one file's name, by its rule) or a `CopyFile`'s (made from constants and checked keys) in the directory given",
+        3,
+        "a `Name`'s text (one file's name, by its rule), a `CopyFile`'s (made from constants and checked keys), or an `InsideDir`'s (plain parts alone, checked) in the directory given",
     ),
     (
         "name.rs",
@@ -347,6 +390,12 @@ const LET_BY: &[(&str, &str, usize, &str)] = &[
         "root.join(p)",
         2,
         "a configured path, resolved against the file's directory",
+    ),
+    (
+        "held/drain.rs",
+        "format!(\"{file}.ready\")",
+        1,
+        "a test's pause point says it is there beside the file the test named, in a debug build alone",
     ),
     (
         "config/queue.rs",

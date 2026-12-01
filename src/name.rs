@@ -43,6 +43,8 @@ pub enum Rule {
     Ticket,
     /// A run held for later, by its number: digits, not beginning with 0.
     Held,
+    /// A window of held runs (`[queue.windows.NAME]`): letters, digits, `_` and `-`.
+    Window,
     /// A shim's program: letters, digits, `.`, `_`, `+` and `-`, not beginning with `.`,
     /// `_` or `-`, and neither `lt` nor `linear-time` in any case.
     Program,
@@ -69,6 +71,7 @@ impl Rule {
             Rule::IndexFile => "an index file is named `TABLE-K.arrow`",
             Rule::Ticket => "a ticket's id is digits, with `-` between",
             Rule::Held => "a held run's id is a number from 1, digits alone",
+            Rule::Window => "a window's name is letters, digits, - and _",
             Rule::Program => {
                 "a program's name is letters, digits, `.`, `_`, `+` and `-`, not beginning with `.`, `_` or `-`, and not lt's own"
             }
@@ -93,6 +96,12 @@ impl Rule {
                         && !text.ends_with('-')
                         && !text.contains("--")
                         && text.chars().all(|c| c.is_ascii_digit() || c == '-')
+                }
+                Rule::Window => {
+                    !text.is_empty()
+                        && text
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
                 }
                 Rule::Held => {
                     !text.is_empty()
@@ -181,8 +190,37 @@ pub mod of {
         )*};
     }
     kinds!(
-        Key, Page, Zip, IndexFile, Ticket, Held, Program, Command, Machine, Config
+        Key, Page, Zip, IndexFile, Ticket, Held, Window, Program, Command, Machine, Config
     );
+}
+
+/// A directory inside a project, relative to its root, as a held run keeps it: plain parts
+/// alone (not absolute, no `..`; `.` for the root itself), so whatever root it is put under, it
+/// stays inside. Made only by [`InsideDir::checked`].
+pub struct InsideDir(PathBuf);
+
+impl InsideDir {
+    /// `text` as a directory inside a root, or the refusal saying what it must be.
+    pub fn checked(text: &str) -> Result<InsideDir> {
+        let p = PathBuf::from(text);
+        let plain = p.components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        });
+        if text.is_empty() || !plain {
+            return Err(Error(format!(
+                "{text:?}: a directory inside the project, relative to its root, with no `..`: refused"
+            )));
+        }
+        Ok(InsideDir(p))
+    }
+
+    /// The directory under `dir`, the root it is inside.
+    pub fn path_in(&self, dir: &Path) -> PathBuf {
+        dir.join(&self.0)
+    }
 }
 
 /// A name that has passed `K`'s rule: one file's name, directly in whatever directory it is

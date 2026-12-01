@@ -208,8 +208,7 @@ pub fn report(how: How, origin: bool) -> Result<Report> {
         at: at.display().to_string(),
         ..Report::default()
     };
-    let depth: u32 = std::env::var("LINEAR_TIME_DEPTH")
-        .ok()
+    let depth: u32 = crate::own_var("LINEAR_TIME_DEPTH")
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     match how {

@@ -25,6 +25,7 @@
 //! each run's directory and `run.json` are the user's alone (0700, 0600).
 
 pub mod commands;
+pub mod drain;
 pub mod plan;
 #[cfg(test)]
 mod tests;
@@ -99,6 +100,12 @@ pub fn env_for(run: &Held, shims: Option<&Path>) -> Vec<(String, Option<String>)
     out
 }
 
+/// The reasons of a `left` that keep a run held: it did not run, and may at its window's next
+/// opening (its turn came past `until`, or `until` passed while it was held; taken out of the
+/// queue, or given up waiting there; its start failed before its command). The others
+/// (`outside`, `gone`) end it: it can never run where it was held.
+pub const AGAIN: &[&str] = &["until", "leave", "gave-up", "failed"];
+
 /// One change of a held run's state: `events.jsonl`'s line.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Event {
@@ -106,6 +113,11 @@ pub struct Event {
     pub t: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// What else the event says (`running`'s `pid`; `group`'s `pgid` and `pgid_start`;
+    /// `ended`'s `exit`, `minutes` and `lost`; `left`'s `why`, `opening` and `error`), kept
+    /// whole so a reader passes nothing over.
+    #[serde(default, flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Where a held run stands.
@@ -115,6 +127,16 @@ pub enum State {
     Held,
     /// Taken out before it ran.
     Cancelled,
+    /// Started: its `lt run` is going (or died, which a drain finds by its claim).
+    Running,
+    /// Ran to its end, or was ended as lost.
+    Ended,
+    /// Stopped while it ran.
+    Stopped,
+    /// Left without running, for a reason that ends it (`outside`, `gone`: not in [`AGAIN`]).
+    Left,
+    /// A later lt's run set aside by a person (`cancel --force`): done, as far as this lt goes.
+    SetAside,
     /// Its last event is one this lt does not know (a later lt's): left alone.
     Unknown(String),
     /// Written by a later lt, in this version of `run.json`'s format: left alone.
@@ -127,6 +149,11 @@ impl State {
         match self {
             State::Held => "held".into(),
             State::Cancelled => "cancelled".into(),
+            State::Running => "running".into(),
+            State::Ended => "ended".into(),
+            State::Stopped => "stopped".into(),
+            State::Left => "left".into(),
+            State::SetAside => "set aside".into(),
             State::Unknown(e) => e.clone(),
             State::Later(version) => format!("held by a later lt (version {version})"),
         }
@@ -135,6 +162,15 @@ impl State {
     /// Whether this lt leaves it alone: a later lt's, which it cannot read whole.
     pub fn left_alone(&self) -> bool {
         matches!(self, State::Unknown(_) | State::Later(_))
+    }
+
+    /// Whether it is still to be done, or may be: held, going, or a later lt's (which this lt
+    /// cannot tell to be done). What binds a checkout to the configuration it was held under.
+    pub fn still_held(&self) -> bool {
+        matches!(
+            self,
+            State::Held | State::Running | State::Unknown(_) | State::Later(_)
+        )
     }
 
     /// Why this lt leaves it alone, after its tag: `#2: started (...): this lt leaves it alone`.
@@ -148,7 +184,8 @@ impl State {
     }
 }
 
-/// In JSON, its word: `held`, `cancelled`, `later`, or an unknown event's own.
+/// In JSON, its word: `held`, `cancelled`, `running`, `ended`, `stopped`, `left`, `set aside`,
+/// `later`, or an unknown event's own.
 impl Serialize for State {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         match self {
@@ -176,13 +213,29 @@ impl Entry {
 }
 
 /// The state's events folded: the last wins. An event this lt does not know (a later one's)
-/// makes it [`State::Unknown`], so this lt leaves the run alone.
+/// makes it [`State::Unknown`], so this lt leaves the run alone. `retried` holds it again;
+/// `left` with a reason in [`AGAIN`] keeps it held; `group` (its command's process group, after
+/// `running`) changes nothing.
 pub fn state_of(events: &[Event]) -> State {
     let mut s = State::Held;
     for e in events {
         s = match e.event.as_str() {
-            "held" => State::Held,
+            "held" | "retried" => State::Held,
             "cancelled" => State::Cancelled,
+            "running" => State::Running,
+            "ended" => State::Ended,
+            "stopped" => State::Stopped,
+            "left"
+                if e.more
+                    .get("why")
+                    .and_then(|w| w.as_str())
+                    .is_some_and(|w| AGAIN.contains(&w)) =>
+            {
+                State::Held
+            }
+            "group" => s,
+            "left" => State::Left,
+            "set-aside" => State::SetAside,
             other => State::Unknown(other.to_string()),
         };
     }
@@ -208,7 +261,7 @@ pub fn id_of(text: &str) -> Result<u64> {
         })
 }
 
-fn run_dir(held: &Path, id: u64) -> Result<PathBuf> {
+pub(super) fn run_dir(held: &Path, id: u64) -> Result<PathBuf> {
     Ok(Name::<of::Held>::checked(&id.to_string())?.path_in(held))
 }
 
@@ -232,10 +285,23 @@ pub fn add(state_dir: &Path, mut run: Held, by: Option<&str>) -> Result<Held> {
 
 /// An event appended to a held run's history.
 pub fn event(state_dir: &Path, id: u64, what: &str, t: f64, by: Option<&str>) -> Result<()> {
+    event_with(state_dir, id, what, t, by, serde_json::Map::new())
+}
+
+/// An event appended to a held run's history, with what else it says.
+pub fn event_with(
+    state_dir: &Path,
+    id: u64,
+    what: &str,
+    t: f64,
+    by: Option<&str>,
+    more: serde_json::Map<String, serde_json::Value>,
+) -> Result<()> {
     let e = Event {
         event: what.to_string(),
         t,
         by: by.map(String::from),
+        more,
     };
     let line = serde_json::to_string(&e).map_err(|e| Error(e.to_string()))?;
     fsutil::append_line(
@@ -275,18 +341,126 @@ pub fn held_under(state_dir: &Path) -> Option<Option<String>> {
     serde_json::from_str::<Under>(&text).ok().map(|u| u.config)
 }
 
-/// The lock a hold takes over its two steps, which configuration and then the run
-/// (`held/.lock`): so of two holders under two configurations exactly one holds, and the
-/// record is never replaced while a run held under it is being made. The system lets it go
-/// when its holder exits or dies.
+/// The held runs' lock (`held/.lock`), taken for a step that must see every other whole: a
+/// hold's two steps, which configuration and then the run (so of two holders under two
+/// configurations exactly one holds, and the record is never replaced while a run held under
+/// it is being made); a starter's claim with its reading of the state, and a `cancel` (so one
+/// always sees the other); a claim set aside. The system lets it go when its holder exits or
+/// dies.
 pub fn lock(state_dir: &Path) -> Result<fsutil::Lock> {
     let wait = std::time::Duration::from_secs(30);
     fsutil::Lock::take(&dir_in(state_dir).join(".lock"), wait)?.ok_or_else(|| {
         Error(
-            "another lt has been holding a run in this checkout for 30 s and still is: try again"
+            "another lt has held this checkout's held runs (held/.lock) for 30 s and still does: try again"
                 .into(),
         )
     })
+}
+
+/// `LINEAR_TIME_CONFIG` as a record of it says it.
+fn says(c: Option<&str>) -> String {
+    c.map_or_else(
+        || "LINEAR_TIME_CONFIG unset".to_string(),
+        |v| format!("LINEAR_TIME_CONFIG={v}"),
+    )
+}
+
+/// `LINEAR_TIME_CONFIG` as the record keeps it: an absolute path, made from the working
+/// directory (`~/` expanded, not resolved through links); None where it is unset or empty.
+pub fn config_here() -> Option<String> {
+    crate::levels::named_config().map(|p| p.display().to_string())
+}
+
+/// Where a held run would run, now.
+pub enum RunDir {
+    /// Its directory, links followed, under the root's own resolved path: what is used, as it
+    /// is, with nothing read again between the check and the use.
+    At(PathBuf),
+    /// It leads out of the checkout now (a link a pull made, say).
+    Outside,
+    /// It is gone, or is no directory.
+    Gone,
+}
+
+/// A held run's directory as it is now: kept relative to the root when it was held, resolved
+/// with links followed, and judged against the root's own resolved path.
+pub fn run_dir_of(root: &Path, run: &Held) -> Result<RunDir> {
+    let dir = crate::name::InsideDir::checked(&run.dir)
+        .map_err(|e| Error(format!("#{}: {e}: not run", run.id)))?;
+    let real_root = std::fs::canonicalize(root).map_err(|e| crate::error::io(root, &e))?;
+    Ok(match std::fs::canonicalize(dir.path_in(root)) {
+        Ok(r) if !r.starts_with(&real_root) => RunDir::Outside,
+        Ok(r) if r.is_dir() => RunDir::At(r),
+        _ => RunDir::Gone,
+    })
+}
+
+/// The project's file (its own, or a directory's) not allowed that sets or changes the window
+/// `name`, where one does: a drain starts no run by it (a rule by use: a window only makes runs
+/// wait, until a drain starts them by it). None where the window comes from the user's own
+/// levels, what is built in, and files allowed alone. A change held back by the allow rule
+/// counts as well: the file is named, and the drain waits for it to be allowed or mended.
+pub fn window_not_allowed(c: &crate::config::Config, name: &str) -> Option<PathBuf> {
+    use crate::levels::{Kind, Origin};
+    let at = format!("queue.windows.{name}");
+    let below = format!("{at}.");
+    let mine = |k: &str| k == at || k.starts_with(&below);
+    let not_allowed = |p: &Path| {
+        c.levels
+            .files
+            .iter()
+            .any(|f| f.path == p && f.kind != Kind::User && !f.trusted)
+    };
+    c.levels
+        .origins
+        .iter()
+        .filter(|(k, _)| mine(k))
+        .find_map(|(_, o)| match o {
+            Origin::File { path, .. } if not_allowed(path) => Some(path.clone()),
+            _ => None,
+        })
+        .or_else(|| {
+            c.levels
+                .held
+                .iter()
+                .find(|h| mine(&h.key) && not_allowed(&h.path))
+                .map(|h| h.path.clone())
+        })
+}
+
+/// What is said of a window a drain will refuse: the file, and what lets it go.
+pub fn not_allowed_words(window: &str, file: &Path) -> String {
+    format!(
+        "the window {window} is set or changed by {}, which is not allowed: a drain starts no run by it; read it, then `lt allow` (its runs stay held meanwhile)",
+        file.display()
+    )
+}
+
+/// A drain under `config` refused where runs are still held under another: the windows of the
+/// configuration they were held under start them, and no other's.
+pub fn drain_under(state_dir: &Path, config: Option<&str>) -> Result<()> {
+    started_under(state_dir, config, "this drain is", "drain them")
+}
+
+/// A start of a held run (`lt run --held-run N`, by hand or by a drain) under `config` refused
+/// where runs are still held under another, as a drain is: it would read another
+/// configuration, and trust its file as named.
+pub fn start_under(state_dir: &Path, config: Option<&str>) -> Result<()> {
+    started_under(state_dir, config, "this start is", "start them")
+}
+
+fn started_under(state_dir: &Path, config: Option<&str>, this: &str, what: &str) -> Result<()> {
+    if still_held(state_dir) > 0
+        && let Some(was) = held_under(state_dir)
+        && was.as_deref() != config
+    {
+        return Err(Error(format!(
+            "this checkout's runs were held under {}, and {this} under {}: {what} under the same",
+            says(was.as_deref()),
+            says(config)
+        )));
+    }
+    Ok(())
 }
 
 /// A hold under `config` (`LINEAR_TIME_CONFIG`'s value, None: unset) checked against the one
@@ -294,12 +468,6 @@ pub fn lock(state_dir: &Path) -> Result<fsutil::Lock> {
 /// where none is still held, so one held after the rest have gone sets it anew. Called under
 /// [`lock`], with the run added before it is let go.
 pub fn hold_under(state_dir: &Path, config: Option<&str>) -> Result<()> {
-    let says = |c: Option<&str>| {
-        c.map_or_else(
-            || "LINEAR_TIME_CONFIG unset".to_string(),
-            |v| format!("LINEAR_TIME_CONFIG={v}"),
-        )
-    };
     if still_held(state_dir) > 0
         && let Some(was) = held_under(state_dir)
     {
@@ -432,12 +600,12 @@ pub fn list_all(state_dir: &Path) -> (Vec<Entry>, Vec<u64>) {
     (out, half)
 }
 
-/// How many runs in a checkout's state are still to start: held, or a later lt's not ended
-/// as far as this lt can tell (what `lt state remove` and `adopt` count).
+/// How many runs in a checkout's state are still to be done: held, going, or a later lt's
+/// (what `lt state remove`, `adopt` and the configuration's record count).
 pub fn still_held(state_dir: &Path) -> usize {
     list_all(state_dir)
         .0
         .iter()
-        .filter(|e| e.state != State::Cancelled)
+        .filter(|e| e.state.still_held())
         .count()
 }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use serde_json::{Value, json};
 
-use super::{Plan, Speech, Timer, path_marks, round1, round2, tidy_paths};
+use super::{Leave, Plan, Speech, Timer, path_marks, round1, round2, tidy_paths};
 use crate::clock::duration;
 use crate::fsutil::{self, git};
 
@@ -51,8 +51,7 @@ impl Timer {
                 ),
             );
         }
-        let depth: u32 = std::env::var("LINEAR_TIME_DEPTH")
-            .ok()
+        let depth: u32 = crate::own_var("LINEAR_TIME_DEPTH")
             .and_then(|s| s.parse().ok())
             .unwrap_or(0);
         let id = fsutil::unique();
@@ -70,11 +69,62 @@ impl Timer {
             ..
         } = self.plan(kind, command, units, note, ask, depth);
         let kind = kind.as_deref();
+        // What a run that leaves without running keeps of itself (its `left` line).
+        let waiting = match &queue {
+            Some(crate::queue::Prep::Queued(p)) => {
+                Some((p.class.clone(), p.me.group.clone(), self.clock.epoch()))
+            }
+            _ => None,
+        };
+        let held = std::mem::take(&mut self.held);
         let turn = match queue.map(|p| crate::queue::turn_prepared(p, &self.clock, false)) {
-            Some(crate::queue::Outcome::Refused(code)) => return code,
+            Some(crate::queue::Outcome::Refused(code)) => {
+                let why = match code {
+                    crate::queue::TAKEN_OUT => Some("leave"),
+                    crate::queue::GAVE_UP => Some("gave-up"),
+                    _ => None,
+                };
+                if let Some(why) = why {
+                    self.starter.left = Some(Leave {
+                        why,
+                        code,
+                        error: None,
+                    });
+                }
+                if let (Some(why), Some((class, group, since))) = (why, waiting) {
+                    let now = self.clock.epoch();
+                    let mut left = json!({"event": "left", "kind": label, "class": class, "group": group,
+                        "why": why, "waited_minutes": round2((now - since) / 60.0), "t": round1(now)});
+                    if let Some(o) = left.as_object_mut() {
+                        o.extend(held.clone());
+                    }
+                    let _ = self.append(&left, "starts");
+                }
+                return code;
+            }
             Some(crate::queue::Outcome::Go(t)) => Some(t),
             Some(crate::queue::Outcome::NotQueued) | None => None,
         };
+        // Its turn come, a held run's starter has the last word before the command starts.
+        if let Some(mut before) = self.starter.before.take()
+            && let Some(leave) = before()
+        {
+            let now = self.clock.epoch();
+            let (class, group, since) = match waiting {
+                Some((class, group, since)) => (json!(class), group, since),
+                None => (Value::Null, None, now),
+            };
+            let mut left = json!({"event": "left", "kind": label, "class": class, "group": group,
+                "why": leave.why, "waited_minutes": round2((now - since) / 60.0), "t": round1(now)});
+            if let Some(o) = left.as_object_mut() {
+                o.extend(held.clone());
+            }
+            let _ = self.append(&left, "starts");
+            drop(turn);
+            let code = leave.code;
+            self.starter.left = Some(leave);
+            return code;
+        }
         // Its first line says a run is at the background's priority.
         let said_as = if background {
             format!("{label} (background)")
@@ -115,6 +165,7 @@ impl Timer {
         // held is known only once it has started, and is what its run line keeps).
         let can = background && background::available().is_ok();
         if let Some(o) = start.as_object_mut() {
+            o.extend(held.clone());
             o.extend(queued.iter().map(|(k, v)| ((*k).to_string(), v.clone())));
             if can {
                 o.insert("background".into(), json!(true));
@@ -127,11 +178,20 @@ impl Timer {
         }
         // The command is told how deep in timed runs it is; lt's own environment is left as
         // it is.
-        let mut env = turn.as_ref().map(|t| t.env.clone()).unwrap_or_default();
-        env.push(("LINEAR_TIME_DEPTH".into(), (depth + 1).to_string()));
+        // A held run's own environment first, then the queue's variables for its turn.
+        let mut env: Vec<(String, Option<String>)> = std::mem::take(&mut self.starter.env);
+        env.extend(
+            turn.as_ref()
+                .map(|t| t.env.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(k, v)| (k, Some(v))),
+        );
+        env.push(("LINEAR_TIME_DEPTH".into(), Some((depth + 1).to_string())));
         // The children's processor time so far is lt's own (git, sysctl): taken off.
         let cpu_before = child_cpu_minutes();
         let grace = self.config.stop_grace;
+        let mut told = self.starter.group.take();
         let mut group_of = |group: i32| {
             // The command's group kept beside its start, so what reads the runs in flight can
             // name what is left of one whose lt is gone (killed, so it could forward nothing).
@@ -143,6 +203,9 @@ impl Timer {
             // And in its ticket, so the queue holds its class while what it left still runs.
             if let Some(t) = &turn {
                 t.keep_group(i64::from(group), leader);
+            }
+            if let Some(tell) = told.as_mut() {
+                tell(group, leader);
             }
         };
         let mut lowered = can;
@@ -191,6 +254,7 @@ impl Timer {
                     obj.insert("argv".into(), json!(argv));
                 }
                 obj.extend(seen);
+                obj.extend(held);
                 obj.extend(queued.into_iter().map(|(k, v)| (k.to_string(), v)));
                 if lowered {
                     obj.insert("background".into(), json!(true));
@@ -314,12 +378,13 @@ fn sweep(group: i32, grace: f64) {
     }
 }
 
-/// As `run_bare`, with these variables set for the command (a queue's `beside`), `grace`
+/// As `run_bare`, with these variables set (or, None, unset) for the command (a held run's
+/// own, a queue's `beside`), `grace`
 /// seconds for a stopped run's processes (`[timer] stop_grace`), and `started` told the
 /// command's own process group where it has one (to be kept with the run's start).
 pub fn run_bare_with(
     command: &[String],
-    env: &[(String, String)],
+    env: &[(String, Option<String>)],
     grace: f64,
     background: &mut bool,
     started: &mut dyn FnMut(i32),
@@ -352,8 +417,13 @@ pub fn run_bare_with(
     // process group of its own, so a stop reaches all it started (a script's cargo, its rustc).
     let own_group = !foreground();
     let mut cmd = Command::new(&command[0]);
-    cmd.args(&command[1..])
-        .envs(env.iter().map(|(k, v)| (k, v)));
+    cmd.args(&command[1..]);
+    for (k, v) in env {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
     if own_group {
         cmd.process_group(0);
     }

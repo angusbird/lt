@@ -1222,3 +1222,49 @@ fn a_run_left_behind_frees_its_class_once_its_processes_end() {
     unsafe { libc::kill(-(group as i32), libc::SIGKILL) };
     until("the group is gone", || tickets(&p, None).is_empty());
 }
+
+/// A run that leaves the queue without running keeps one `left` line among the start lines,
+/// with its kind, class, group, why and how long it waited: `leave` where `lt queue leave`
+/// took it out (exit 79), `gave-up` where `max_wait` passed with `then = "fail"` (exit 75).
+#[test]
+fn a_run_that_leaves_without_running_keeps_a_left_line() {
+    let p = project("");
+    let _holder = hold(&p, None, "heavy", "checks");
+    let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "L-RAN"], &[]);
+    waiter.queued("the waiter's first word");
+    p.ok(&["queue", "leave"]);
+    let (code, _, err) = finish(waiter);
+    assert_eq!(code, linear_time::queue::TAKEN_OUT, "{err}");
+    let o = p.run(
+        &[
+            "run",
+            "--queue",
+            "--max-wait",
+            "0.3 s",
+            "--then",
+            "fail",
+            "ci",
+            "--",
+            "echo",
+            "ran",
+        ],
+        None,
+    );
+    assert_eq!(o.code, 75, "{}", o.stderr);
+    let left: Vec<_> = p
+        .lines("starts")
+        .into_iter()
+        .filter(|l| l["event"] == "left")
+        .collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    for (l, why) in left.iter().zip(["leave", "gave-up"]) {
+        assert_eq!(l["why"], why, "{l}");
+        assert_eq!(l["kind"], "ci", "{l}");
+        assert!(
+            l["class"].is_string() && l["waited_minutes"].is_number(),
+            "{l}"
+        );
+        assert!(l["t"].is_number(), "{l}");
+        assert!(l.get("held").is_none(), "not a held run: {l}");
+    }
+}

@@ -193,12 +193,7 @@ pub enum GroupFrom {
 pub fn group_and_source(qs: &Queues, asked: Option<&str>) -> Option<(String, GroupFrom)> {
     asked
         .map(|g| (g.to_string(), GroupFrom::Asked))
-        .or_else(|| {
-            std::env::var("LINEAR_TIME_GROUP")
-                .ok()
-                .filter(|g| !g.is_empty())
-                .map(|g| (g, GroupFrom::Environment))
-        })
+        .or_else(|| crate::own_var("LINEAR_TIME_GROUP").map(|g| (g, GroupFrom::Environment)))
         .or_else(|| {
             qs.default
                 .group

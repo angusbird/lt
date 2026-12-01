@@ -240,9 +240,7 @@ fn rules(ctx: &Ctx) -> Vec<Finding> {
             }
         }
     }
-    if let Ok(g) = std::env::var("LINEAR_TIME_GROUP")
-        && !g.is_empty()
-    {
+    if let Some(g) = crate::own_var("LINEAR_TIME_GROUP") {
         if c.queue.default.groups.contains_key(&g) {
             out.push(Finding::info(
                 id,

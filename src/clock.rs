@@ -14,7 +14,10 @@ use crate::bail;
 use crate::error::Result;
 
 pub const FAKE: &str = "LINEAR_TIME_FAKE_NOW";
-/// The tests' own clock, read in a debug build alone (`crate::test_var`), with no guard.
+/// The tests' own clock, read in a debug build alone (`crate::test_var`), with no guard. A
+/// time stands it still; `@FILE` makes it read the time written in `FILE` each time it is read,
+/// so a test moves it, between two steps, for every process given it (a drain and the runs it
+/// starts).
 pub const TEST: &str = "LINEAR_TIME_TEST_NOW";
 
 /// The public fake clock's time, where it is set: while it is, nothing is sent to a tracker
@@ -52,6 +55,8 @@ impl Form {
 pub struct Clock {
     tz: TimeZone,
     fixed: Option<Timestamp>,
+    /// The file the tests' clock is read from (`@FILE`), each time it is read.
+    file: Option<String>,
 }
 
 impl Clock {
@@ -68,18 +73,36 @@ impl Clock {
             None => TimeZone::system(),
         };
         let test = crate::test_var(TEST).map(|v| v.to_string_lossy().into_owned());
+        if let Some(file) = test.as_deref().and_then(|t| t.strip_prefix('@')) {
+            let Ok(at) = std::fs::read_to_string(file) else {
+                bail!("{TEST} names {file:?} (`@FILE`), which cannot be read");
+            };
+            return Ok(Clock {
+                fixed: Some(parse_moment(at.trim(), &tz)?),
+                tz,
+                file: Some(file.to_string()),
+            });
+        }
         let fixed = match test.or_else(faked) {
             Some(s) => Some(parse_moment(&s, &tz)?),
             None => None,
         };
-        Ok(Clock { tz, fixed })
+        Ok(Clock {
+            tz,
+            fixed,
+            file: None,
+        })
     }
 
     /// A clock that never moves, for tests in-process.
     pub fn fixed(zone: &str, at: &str) -> Result<Clock> {
         let tz = TimeZone::get(zone).map_err(|e| crate::error::Error(e.to_string()))?;
         let fixed = Some(parse_moment(at, &tz)?);
-        Ok(Clock { tz, fixed })
+        Ok(Clock {
+            tz,
+            fixed,
+            file: None,
+        })
     }
 
     pub fn is_fixed(&self) -> bool {
@@ -87,6 +110,13 @@ impl Clock {
     }
 
     pub fn now(&self) -> Timestamp {
+        // The tests' clock read from its file as it is now; what was read last where it cannot be.
+        if let Some(f) = &self.file
+            && let Ok(at) = std::fs::read_to_string(f)
+            && let Ok(t) = parse_moment(at.trim(), &self.tz)
+        {
+            return t;
+        }
         self.fixed.unwrap_or_else(Timestamp::now)
     }
 

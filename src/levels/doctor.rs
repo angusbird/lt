@@ -280,7 +280,7 @@ fn overridden(ctx: &Ctx) -> Vec<Finding> {
 fn env(_: &Ctx) -> Vec<Finding> {
     let id = "config.env";
     let mut out = vec![];
-    if let Some(v) = std::env::var_os(ENV_CONFIG).filter(|v| !v.is_empty()) {
+    if let Some(v) = crate::own_var_os(ENV_CONFIG) {
         let p = std::path::PathBuf::from(&v);
         if p.is_file() {
             out.push(Finding::info(
@@ -389,7 +389,7 @@ fn changed(ctx: &Ctx) -> Vec<Finding> {
     let Ok((project, dirs)) = walk(&ctx.cwd) else {
         return out;
     };
-    let named = std::env::var_os(ENV_CONFIG).is_some_and(|v| !v.is_empty());
+    let named = crate::own_var_os(ENV_CONFIG).is_some();
     for f in project.into_iter().filter(|_| !named).chain(dirs) {
         let dir = f.parent().unwrap_or(Path::new(".")).display().to_string();
         if allowed_before(&store, &f) {

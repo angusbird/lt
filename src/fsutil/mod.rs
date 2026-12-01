@@ -46,9 +46,9 @@ pub use process::{
     process_is, process_started, unique,
 };
 pub use write::{
-    Lock, append_line, is_temporary, link_by_rename, make_dir, make_dir_new, remove, remove_dir,
-    remove_dir_all, rename_dir, sync_dir, write_by_rename, write_by_rename_mode,
-    write_by_rename_with,
+    Lock, append_line, is_temporary, link_by_rename, make_dir, make_dir_new, open_append, remove,
+    remove_dir, remove_dir_all, rename_dir, sync_dir, write_by_rename, write_by_rename_mode,
+    write_by_rename_with, write_new,
 };
 
 /// SHA-256, in hexadecimal: where a hash decides what is trusted or what is answered (the

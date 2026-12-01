@@ -472,7 +472,7 @@ fn background(_: &Ctx) -> Vec<Finding> {
 
 fn depth(_: &Ctx) -> Vec<Finding> {
     let id = "data.depth";
-    match std::env::var("LINEAR_TIME_DEPTH").ok().and_then(|d| d.parse::<u32>().ok()) {
+    match crate::own_var("LINEAR_TIME_DEPTH").and_then(|d| d.parse::<u32>().ok()) {
         Some(d) if d > 0 => vec![
             Finding::warn(
                 id,

@@ -100,6 +100,9 @@ pub struct Found {
     pub trusted: bool,
     /// Allowed under an older lt's store, which is no longer trusted: to be allowed again.
     pub allowed_before: bool,
+    /// Allowed once and changed since (or allowed under an older store): what was agreed to is
+    /// not what it says now. A drain of held runs refuses under it.
+    pub changed_since_allowed: bool,
 }
 
 /// Something a level set that is not obeyed until the user allows its file.
@@ -192,8 +195,14 @@ fn trust_file() -> Option<PathBuf> {
 
 /// The project's file and the directories' between it and `start`, the farther first.
 fn walk(start: &Path) -> Result<(Option<PathBuf>, Vec<PathBuf>)> {
-    if let Some(named) = std::env::var_os(ENV_CONFIG).filter(|v| !v.is_empty()) {
-        let p = expand(&named.to_string_lossy());
+    if let Some(named) = crate::own_var_os(ENV_CONFIG) {
+        let Some(named) = named.to_str() else {
+            bail!(
+                "{ENV_CONFIG} is not UTF-8 text ({}): name the configuration by a path that is",
+                named.to_string_lossy()
+            );
+        };
+        let p = expand(named);
         if !p.is_file() {
             bail!("{ENV_CONFIG} names {}, which is not a file", p.display());
         }
@@ -232,7 +241,7 @@ fn walk(start: &Path) -> Result<(Option<PathBuf>, Vec<PathBuf>)> {
 /// for only to say where it is: never read for a key. None where a project was found, where
 /// `LINEAR_TIME_CONFIG` names one, or where the search met no repository's top.
 pub fn project_above_top(start: &Path) -> Option<PathBuf> {
-    if std::env::var_os(ENV_CONFIG).is_some_and(|v| !v.is_empty()) {
+    if crate::own_var_os(ENV_CONFIG).is_some() {
         return None;
     }
     if walk(start).ok()?.0.is_some() {
@@ -277,7 +286,7 @@ pub fn above_top_said(start: &Path) -> Option<String> {
 /// directory), made absolute from the working directory without following a link: how a record
 /// of it is kept and compared. None where it is unset or empty.
 pub fn named_config() -> Option<PathBuf> {
-    let v = std::env::var_os(ENV_CONFIG).filter(|v| !v.is_empty())?;
+    let v = crate::own_var_os(ENV_CONFIG)?;
     let p = expand(&v.to_string_lossy());
     Some(normal(&std::path::absolute(&p).unwrap_or(p)))
 }
@@ -798,7 +807,9 @@ pub fn read(start: &Path) -> Result<Merged> {
 
 fn read_levels(start: &Path, store: &TrustStore) -> Result<Merged> {
     let (project, dirs) = walk(start)?;
-    let named = std::env::var_os(ENV_CONFIG).is_some_and(|v| !v.is_empty());
+    // Named as the run had it, where a held run's starter gave lt's own variables: never by
+    // the starter's own, which would trust a file the run did not name.
+    let named = crate::own_var_os(ENV_CONFIG).is_some();
     let root = project
         .as_ref()
         .and_then(|p| p.parent())
@@ -829,9 +840,12 @@ fn read_levels(start: &Path, store: &TrustStore) -> Result<Merged> {
             line: lines.get(key).copied(),
         };
         lay(&mut m.table, t, "", &origin, &mut m.origins);
+        let before = !trusted && allowed_before(store, &path);
         m.files.push(Found {
             kind,
-            allowed_before: !trusted && allowed_before(store, &path),
+            allowed_before: before,
+            changed_since_allowed: before
+                || (!trusted && store.allowed.contains_key(&dir_key(&path))),
             path,
             trusted,
         });

@@ -237,6 +237,47 @@ pub struct Estimate {
     pub borrowed: Option<String>,
 }
 
+/// Why a run left without its command running (a `left` line's `why`), and its exit.
+pub struct Leave {
+    pub why: &'static str,
+    pub code: i32,
+    /// What failed, where something did.
+    pub error: Option<String>,
+}
+
+impl Leave {
+    /// Left unrun to be started again (`until`, say): exit 75, try again later.
+    pub fn again(why: &'static str) -> Leave {
+        Leave {
+            why,
+            code: crate::queue::GAVE_UP,
+            error: None,
+        }
+    }
+}
+
+/// A held run's starter's last word before its command starts: why it must not, or nothing.
+pub type LastWord = Box<dyn FnMut() -> Option<Leave>>;
+
+/// What a held run's starter is told of its command's process group: its number, and when its
+/// leader started.
+pub type Told = Box<dyn FnMut(i32, Option<u64>)>;
+
+/// What a held run's starter asks of its run (`lt run --held-run N`), beside its lines' fields.
+#[derive(Default)]
+pub struct Starter {
+    /// The environment its command runs with, over lt's own: each name with its value, or None
+    /// to unset it.
+    pub env: Vec<(String, Option<String>)>,
+    /// Asked once its turn has come, just before the command starts: why it must not (it leaves
+    /// unrun, with a `left` line), or nothing.
+    pub before: Option<LastWord>,
+    /// Told the command's process group (and when its leader started) once it has one.
+    pub group: Option<Told>,
+    /// Why the run left without its command running, once it has.
+    pub left: Option<Leave>,
+}
+
 pub struct Timer {
     pub config: Config,
     pub clock: Clock,
@@ -258,6 +299,11 @@ pub struct Timer {
     pub background: bool,
     /// Read a summarised month's runs from its archive, where one is kept (`--archived`).
     pub archived: bool,
+    /// What the next run's start and run lines keep of the held run it is (`held`, `window`,
+    /// `held_minutes`, `for`), where it is one (`lt run --held-run N`).
+    pub held: serde_json::Map<String, serde_json::Value>,
+    /// What a held run's starter asks of the next run, and what came of it.
+    pub starter: Starter,
 }
 
 /// What a reference in a placeholder names.
@@ -282,6 +328,8 @@ impl Timer {
             records: None,
             queue_ask: crate::queue::Ask::default(),
             background_ask: None,
+            held: serde_json::Map::new(),
+            starter: Starter::default(),
             background: false,
             archived: false,
         })

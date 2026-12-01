@@ -138,6 +138,42 @@ fn write_through(
     Ok(())
 }
 
+/// A file written whole under a name only where none is there (written beside it, then linked
+/// into place without replacing: the system gives the name to one caller alone), readable by
+/// the user alone: true where this call made it, false where one was there.
+pub fn write_new(path: &Path, text: &[u8]) -> Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = parent_of(path);
+    may_write_in(dir, path)?;
+    make_dir(dir)?;
+    let mut f = tempfile::Builder::new()
+        .prefix(".new.")
+        .suffix(TEMP_SUFFIX)
+        .tempfile_in(dir)
+        .map_err(|e| io(dir, &e))?;
+    f.write_all(text).map_err(|e| io(f.path(), &e))?;
+    f.as_file().sync_all().ok();
+    fs::set_permissions(f.path(), fs::Permissions::from_mode(0o600)).ok();
+    match f.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(io(path, &e.error)),
+    }
+}
+
+/// A file opened to be appended to (made where it is not there, readable by the user alone),
+/// where the rule allows: what a child's output is written to.
+pub fn open_append(path: &Path) -> Result<File> {
+    may_write_in(parent_of(path), path)?;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| io(path, &e))
+}
+
 /// A directory's entries put on disk (the renames and removals made in it): before what depends
 /// on them is done elsewhere. Best effort: a file system that cannot is no reason to stop. Each
 /// directory synced is traced to `LINEAR_TIME_TRACE_SYNC`'s file, in a debug build, for tests.

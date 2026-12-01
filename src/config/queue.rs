@@ -141,8 +141,8 @@ pub(super) fn held_env(names: &[String], at: &str) -> Result<Vec<String>> {
 fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::window::Window> {
     use crate::queue::window::{DAYS, Window, after, time_of_day};
     let t = format!("{at}: [queue.windows.{name}]");
-    if !tracker_name_ok(name) {
-        bail!("{t}: a window's name is letters, digits, - and _");
+    if let Err(e) = crate::name::Name::<crate::name::of::Window>::checked(name) {
+        bail!("{t}: {e}");
     }
     let time = |v: &Option<String>, key: &str| -> Result<Option<u16>> {
         v.as_ref()

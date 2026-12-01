@@ -25,6 +25,38 @@ pub fn test_var(name: &str) -> Option<std::ffi::OsString> {
     }
 }
 
+/// lt's own variables as a held run had them (`LINEAR_TIME_CONFIG`, `LINEAR_TIME_GROUP`,
+/// `LINEAR_TIME_DEPTH`; None: unset), given once by its starter over the process's: never set
+/// in the process's environment, which another thread could read while it changed.
+static OWN_VARS: std::sync::OnceLock<Vec<(String, Option<String>)>> = std::sync::OnceLock::new();
+
+/// lt's own variables read as these, from now on, in this process (`lt run --held-run`).
+pub fn own_vars_as(vars: Vec<(String, Option<String>)>) {
+    let _ = OWN_VARS.set(vars);
+}
+
+/// One of lt's own variables as lt reads it, as the system has it: as a held run's starter
+/// gave it, else the process's; an empty value is unset. A value that is not UTF-8 text is
+/// kept as it is, never taken for unset: what reads a path (`LINEAR_TIME_CONFIG`) reads it so.
+pub fn own_var_os(name: &str) -> Option<std::ffi::OsString> {
+    if let Some((_, v)) = OWN_VARS
+        .get()
+        .and_then(|vs| vs.iter().find(|(k, _)| k == name))
+    {
+        return v
+            .clone()
+            .filter(|s| !s.is_empty())
+            .map(std::ffi::OsString::from);
+    }
+    std::env::var_os(name).filter(|s| !s.is_empty())
+}
+
+/// One of lt's own variables as text (`LINEAR_TIME_GROUP`, `LINEAR_TIME_DEPTH`): as
+/// [`own_var_os`], and unset where it is not UTF-8 text, as lt has always read these two.
+pub fn own_var(name: &str) -> Option<String> {
+    own_var_os(name).and_then(|v| v.into_string().ok())
+}
+
 // The clock and the stamps.
 pub mod clock;
 pub mod stamp;

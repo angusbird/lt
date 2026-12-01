@@ -133,9 +133,28 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             stamp,
             queue,
             background,
+            held_run,
+            held_by,
             command,
         } => {
             let ask = queue.ask()?;
+            if let Some(n) = held_run {
+                #[cfg(feature = "held")]
+                {
+                    if !command.is_empty() {
+                        crate::bail!(
+                            "--held-run N runs what was held: give no command (`lt queue show N` shows it)"
+                        );
+                    }
+                    let _ = (quiet, background);
+                    return crate::held::drain::cmd_held_run(&n, held_by.as_deref(), ask);
+                }
+                #[cfg(not(feature = "held"))]
+                {
+                    let _ = (n, held_by);
+                    crate::bail!("{}", args::NO_HELD);
+                }
+            }
             let command = if stamp {
                 let (program, args) = command.split_first().expect("clap requires a command");
                 match stamp::fill_args(config::load(false), args, stamp::Mode::Strict) {
@@ -334,10 +353,12 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                         | QueueCmd::Held { .. }
                         | QueueCmd::Show { .. }
                         | QueueCmd::Cancel { .. }
+                        | QueueCmd::Drain { .. }
+                        | QueueCmd::Log { .. }
                 )
             {
                 crate::bail!(
-                    "--queue NAME is no word of hold, held, show or cancel: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
+                    "--queue NAME is no word of hold, held, show, cancel, drain or log: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
                 );
             }
             let c = config::load(false)?;
@@ -409,15 +430,27 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     crate::held::commands::cmd_show(&c, &id, json)?;
                 }
                 #[cfg(feature = "held")]
-                QueueCmd::Cancel { id, by } => {
+                QueueCmd::Cancel { id, by, force } => {
                     let c = config::load(true)?;
-                    crate::held::commands::cmd_cancel(&c, &id, by.as_deref())?;
+                    crate::held::commands::cmd_cancel(&c, &id, by.as_deref(), force)?;
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Drain { window } => {
+                    let c = config::load(true)?;
+                    return crate::held::drain::cmd_drain(&c, window.as_deref());
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Log { id } => {
+                    let c = config::load(true)?;
+                    crate::held::drain::cmd_log(&c, &id)?;
                 }
                 #[cfg(not(feature = "held"))]
                 QueueCmd::Hold { .. }
                 | QueueCmd::Held { .. }
                 | QueueCmd::Show { .. }
-                | QueueCmd::Cancel { .. } => crate::bail!("{}", args::NO_HELD),
+                | QueueCmd::Cancel { .. }
+                | QueueCmd::Drain { .. }
+                | QueueCmd::Log { .. } => crate::bail!("{}", args::NO_HELD),
             }
         }
         Cmd::Config {

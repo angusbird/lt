@@ -275,12 +275,13 @@ pub fn ensure(root: &Path) -> Result<PathBuf> {
             mark: mark(&real),
             replaced: None,
         };
-        // A checkout moved or renamed whose old state holds writes waiting: said once each.
+        // A checkout moved or renamed whose old state holds writes waiting or runs held: said
+        // once each.
         // One of this repository with nothing waiting is not news (a worktree a task makes
         // and removes), and is listed by `lt state list` and counted by `lt doctor`.
         for o in orphans()
             .iter()
-            .filter(|o| o.waiting > 0 && o.record.identity == rec.identity)
+            .filter(|o| (o.waiting > 0 || o.held > 0) && o.record.identity == rec.identity)
             .filter(|o| std::fs::symlink_metadata(o.dir.join(SAID)).is_err())
         {
             eprintln!("lt: {}", orphan_words(o, &real));
@@ -430,6 +431,8 @@ pub struct Orphan {
     pub dir: PathBuf,
     pub record: Record,
     pub waiting: usize,
+    /// Runs held for later in it, still to be done.
+    pub held: usize,
     pub standing: Standing,
 }
 
@@ -469,6 +472,7 @@ pub fn all_states() -> Vec<Orphan> {
             let record = read_record(&dir)?;
             Some(Orphan {
                 waiting: waiting_in(&dir.join("issues")),
+                held: held_in(&dir),
                 standing: standing(&record),
                 dir,
                 record,
@@ -505,10 +509,11 @@ pub fn orphan_words(o: &Orphan, here: &Path) -> String {
         )
     };
     format!(
-        "the state of {}, which is gone, is in {} ({} write(s) waiting): {then}",
+        "the state of {}, which is gone, is in {} ({} write(s) waiting, {} run(s) held): {then}",
         o.record.root,
         o.dir.display(),
-        o.waiting
+        o.waiting,
+        o.held
     )
 }
 
@@ -559,11 +564,12 @@ pub fn list() {
                 format!(", last changed {} day(s) ago", d.as_secs() / 86_400)
             });
         println!(
-            "{}  {}  {}  {} waiting{age}  ({})",
+            "{}  {}  {}  {} waiting, {} held{age}  ({})",
             o.dir.display(),
             o.standing.word(),
             o.record.root,
             o.waiting,
+            o.held,
             o.record.identity
         );
     }
@@ -614,6 +620,29 @@ pub fn remove(from: &Path, force: bool) -> Result<()> {
 #[cfg(feature = "held")]
 fn held_in(state: &Path) -> usize {
     crate::held::still_held(state)
+}
+
+/// What a state holds of runs held for later, for `adopt`'s listing: how many, and for which
+/// windows ("" where none).
+#[cfg(feature = "held")]
+fn held_words(state: &Path) -> String {
+    let all = crate::held::list(state).unwrap_or_default();
+    let still: Vec<_> = all.iter().filter(|e| e.state.still_held()).collect();
+    if still.is_empty() {
+        return String::new();
+    }
+    let mut windows: Vec<&str> = still.iter().map(|e| e.run.window.as_str()).collect();
+    windows.sort_unstable();
+    windows.dedup();
+    format!("; {} run(s) held (for {})", still.len(), windows.join(", "))
+}
+
+#[cfg(not(feature = "held"))]
+fn held_words(state: &Path) -> String {
+    match held_in(state) {
+        0 => String::new(),
+        n => format!("; {n} run(s) held"),
+    }
 }
 
 /// In a build without held runs, every held run's directory there is counted: this lt cannot
@@ -690,7 +719,7 @@ pub fn adopt(root: &Path, from: &Path, yes: bool) -> Result<()> {
             })
             .unwrap_or_default();
         println!(
-            "{} is the state of {} ({}): {writes} write(s) waiting{}{}. `lt state adopt --yes {}` takes it for this checkout ({}); a write queued for another tracker than this checkout names is held, never sent",
+            "{} is the state of {} ({}): {writes} write(s) waiting{}{}{}. `lt state adopt --yes {}` takes it for this checkout ({}); a write queued for another tracker than this checkout names is held, never sent",
             from.display(),
             old.root,
             old.identity,
@@ -704,6 +733,7 @@ pub fn adopt(root: &Path, from: &Path, yes: bool) -> Result<()> {
             } else {
                 format!("; the copies of {}", copies.join(", "))
             },
+            held_words(&from),
             from.display(),
             real.display()
         );

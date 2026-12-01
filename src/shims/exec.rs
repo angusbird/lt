@@ -237,8 +237,7 @@ impl Facts {
     pub fn now() -> Facts {
         Facts {
             off: std::env::var(ENV_OFF).is_ok_and(|v| v == "off"),
-            nested: std::env::var("LINEAR_TIME_DEPTH")
-                .ok()
+            nested: crate::own_var("LINEAR_TIME_DEPTH")
                 .and_then(|d| d.parse::<u32>().ok())
                 .is_some_and(|d| d > 0),
             // SAFETY: isatty only reads the state of a descriptor.

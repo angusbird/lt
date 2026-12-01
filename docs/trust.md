@@ -91,6 +91,13 @@ a key in no row applies at once:
 | shims | `shims.NAME.kind` | it changes what a farther level set, of a `shims.NAME` a farther level sets | gives a farther level's shim's runs another kind, which a class may not match |
 | shims | `groups.NAME.enabled` | it is `false` | switches off every shim of the group, whichever level defines it |
 
+**A window, for a drain.** A `queue.windows.NAME` that no farther level sets applies at once,
+since a window only makes runs wait. A drain of held runs starts them by it, so a drain reads a
+window only from your own levels and from project files (the project's own, or a
+directory's) you have allowed: a window that a file never allowed sets or changes starts
+nothing by a drain, which refuses it, naming the file and `lt allow`; and a drain refuses to
+run under a file you allowed that has changed since ([held runs](queue/held.md)).
+
 "Outside the project" is asked of the file
 system, links followed: a data directory or a files tracker's `dir` that is a link leading
 out of the project waits for `lt allow` like any other. Until then those are held back, and

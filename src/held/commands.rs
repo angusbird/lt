@@ -185,6 +185,9 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             run.id
         );
     }
+    if let Some(f) = super::window_not_allowed(c, &w.name) {
+        eprintln!("lt: {}", super::not_allowed_words(&w.name, &f));
+    }
     // Said before the plan is made, so a failure after it leaves no doubt that it is held.
     if !json {
         println!("held #{} for the window {}: {}", run.id, w.name, run.kind);
@@ -232,7 +235,14 @@ pub fn cmd_held(c: &Config, only: Option<&str>, json: bool) -> Result<()> {
     let alone: Vec<String> = all
         .iter()
         .filter(|e| e.state.left_alone())
-        .map(|e| format!("{}: {}", e.tag(), e.state.alone_words()))
+        .map(|e| {
+            format!(
+                "{}: {} (`lt queue cancel {} --force` sets it aside)",
+                e.tag(),
+                e.state.alone_words(),
+                e.run.id
+            )
+        })
         .chain(
             half.iter()
                 .map(|n| format!("#{n}: half written (no run.json), passed over")),
@@ -243,10 +253,19 @@ pub fn cmd_held(c: &Config, only: Option<&str>, json: bool) -> Result<()> {
         plans.push(plan_of(c, w, &clock, &all)?);
     }
     let overlaps = overlapping(&plans);
+    // The windows a drain will refuse, and the file that makes it.
+    let refused: Vec<(String, std::path::PathBuf)> = ws
+        .iter()
+        .filter_map(|w| super::window_not_allowed(c, &w.name).map(|f| (w.name.clone(), f)))
+        .collect();
     if json {
+        let drain_refuses: Vec<_> = refused
+            .iter()
+            .map(|(w, f)| serde_json::json!({"window": w, "file": f.display().to_string()}))
+            .collect();
         println!(
             "{}",
-            serde_json::json!({"plans": plans, "for_no_window": orphans, "left_alone": alone, "overlapping": overlaps})
+            serde_json::json!({"plans": plans, "for_no_window": orphans, "left_alone": alone, "overlapping": overlaps, "drain_refuses": drain_refuses})
         );
         return Ok(());
     }
@@ -256,6 +275,9 @@ pub fn cmd_held(c: &Config, only: Option<&str>, json: bool) -> Result<()> {
     for p in &plans {
         for l in lines(p, &clock) {
             println!("{l}");
+        }
+        if let Some((w, f)) = refused.iter().find(|(w, _)| *w == p.window) {
+            println!("  {}", super::not_allowed_words(w, f));
         }
     }
     for (a, b) in &overlaps {
@@ -334,13 +356,61 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     }))
     .collect();
     println!("  environment kept: {}", kept.join(", "));
+    if e.state == State::SetAside {
+        let by = e
+            .events
+            .iter()
+            .rev()
+            .find(|ev| ev.event == "set-aside")
+            .and_then(|ev| ev.by.as_deref())
+            .map_or_else(
+                || "by a person".to_string(),
+                |b| format!("by {}", words(c, b)),
+            );
+        let last = e
+            .events
+            .iter()
+            .rev()
+            .find(|ev| ev.event != "set-aside")
+            .map_or("", |ev| ev.event.as_str());
+        println!("  set aside {by}; its last event was {last:?}, which this lt may not know");
+    }
     for ev in &e.events {
         let by = ev
             .by
             .as_ref()
             .map(|b| format!(" by {}", words(c, b)))
             .unwrap_or_default();
-        println!("  {} {}{by}", clock.show(ev.t, None), ev.event);
+        // What else it says: an exit, how long, lost, why.
+        let mut more = vec![];
+        if let Some(x) = ev.more.get("exit") {
+            more.push(if x.is_null() {
+                "no exit".to_string()
+            } else {
+                format!("exit {x}")
+            });
+        }
+        if let Some(m) = ev.more.get("minutes").and_then(serde_json::Value::as_f64) {
+            more.push(format!("took {}", crate::clock::duration(m, false)));
+        }
+        if ev.more.get("lost") == Some(&serde_json::Value::Bool(true)) {
+            more.push("lost: its starter was gone".into());
+        }
+        if let Some(w) = ev.more.get("why").and_then(serde_json::Value::as_str) {
+            more.push(format!("why: {w}"));
+        }
+        if let Some(x) = ev.more.get("error").and_then(serde_json::Value::as_str) {
+            more.push(words(c, x));
+        }
+        if let Some(g) = ev.more.get("pgid") {
+            more.push(format!("process group {g}"));
+        }
+        let more = if more.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", more.join(", "))
+        };
+        println!("  {} {}{by}{more}", clock.show(ev.t, None), ev.event);
     }
     Ok(())
 }
@@ -363,10 +433,60 @@ fn shown_argv(argv: &[String]) -> String {
 }
 
 /// `lt queue cancel N`: a held run taken out before it runs.
-pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
+pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>, force: bool) -> Result<()> {
     let e = entry(c, id)?;
+    if force {
+        if !e.state.left_alone() {
+            bail!(
+                "--force is for a run this lt cannot read whole (a later lt's); {} is {}: {}",
+                e.tag(),
+                e.state.word(),
+                if e.state == State::Held {
+                    "`lt queue cancel` takes it out"
+                } else {
+                    "nothing to set aside"
+                }
+            );
+        }
+        let clock = c.clock()?;
+        let state = crate::state::ensure(&c.root)?;
+        super::event(&state, e.run.id, "set-aside", clock.epoch(), by)?;
+        println!(
+            "{} set aside: it no longer counts as held here (its files are left as they are)",
+            e.tag()
+        );
+        return Ok(());
+    }
     if let State::Later(_) = e.state {
         bail!("{} is {}", e.tag(), e.state.alone_words());
+    }
+    let clock = c.clock()?;
+    let state = crate::state::ensure(&c.root)?;
+    // Under the lock a starter claims by: a run claimed first is not cancelled, and a starter
+    // let go after this sees it cancelled.
+    let _lock = super::lock(&state)?;
+    let e = entry(c, id)?;
+    let claim = super::drain::claim_of(&state, e.run.id);
+    let starter = claim.as_ref().map_or_else(String::new, |cl| {
+        format!(
+            " (pid {} on {}, started by {} at {})",
+            cl.pid,
+            cl.host,
+            cl.by.replacen(':', " ", 1),
+            clock.show(cl.t, None)
+        )
+    });
+    if e.state == State::Running {
+        bail!(
+            "{} is running{starter}: it is not cancelled; stopping that process stops it",
+            e.tag()
+        );
+    }
+    if e.state == State::Held && claim.as_ref().is_some_and(super::drain::Claim::holds) {
+        bail!(
+            "{} is starting{starter}: it is not cancelled; stopping that process stops it",
+            e.tag()
+        );
     }
     if e.state != State::Held {
         bail!(
@@ -375,8 +495,6 @@ pub fn cmd_cancel(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
             e.state.word()
         );
     }
-    let clock = c.clock()?;
-    let state = crate::state::ensure(&c.root)?;
     super::event(&state, e.run.id, "cancelled", clock.epoch(), by)?;
     println!("{} cancelled: it will not run", e.tag());
     Ok(())
