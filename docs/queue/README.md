@@ -52,6 +52,15 @@ has an estimate. A run asked to queue (`--queue`) that no class matches waits in
 `beside` runs only beside the classes it names; one without runs beside anything. No run
 overtakes an earlier waiter it may not run beside, so light runs never starve a heavy one.
 
+**Whose classes.** Classes set in your own file apply at once. Classes set in a project's
+file (the project's own or a directory's) apply only once you have allowed it (`lt allow`):
+until then each of their keys is held back, `lt config` and `lt doctor` say so, `lt queue` says
+it in one line, and the first run that queues says it once on standard error for each file and
+content (not with `--quiet`, nor from a shim whose `say` is `none`), naming the file. A class
+of yours whose `beside` names such a class runs as before, that entry passed over meanwhile. A
+class says which runs wait together and how many go at once, so a file you have not read sets
+none ([what waits for `lt allow`](../trust.md)).
+
 **At the background's priority.** A class's `background = true` (or a shim's, or `lt run
 --background`; `--no-background` over either) starts its runs in the platform's low class, so
 they yield to whatever a person or a session is doing: macOS's background class (lowest
@@ -63,7 +72,8 @@ ones where there are none, scaled where both have been run, and `--explain` says
 `lt stats` shows them apart. The load it makes (its call's processor time over the machine's
 cores, from the record) is not held against a usual run's `load_under`, which it yields to, and
 `lt queue` says how much of the load is taken as theirs. Lowering a priority grants nothing: a
-file not yet allowed may set it; nothing in `lt` raises a priority. `lt doctor` says whether
+shim's `background` from a file not yet allowed applies at once (a class's waits with the rest
+of its class, as every class of such a file does); nothing in `lt` raises a priority. `lt doctor` says whether
 this platform can.
 
 The other keys of `[queue]`: `poll` (5 s), `max_wait` (2 h), `then` (`run`, or `fail`: when

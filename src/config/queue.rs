@@ -104,6 +104,7 @@ pub(super) fn queues_of(
         windows,
         held_off: q.held.enabled == Some(false),
         held_env: held_env(q.held.env.as_deref().unwrap_or_default(), at)?,
+        classes_held: None,
     })
 }
 
@@ -194,12 +195,8 @@ fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::w
     })
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one stanza a key of a queue's table, each checked and laid the same way"
-)]
 fn queue_of(q: &QueueT, at: &str, root: &Path) -> Result<crate::queue::QueueConf> {
-    use crate::queue::{Class, QueueConf, Say, seconds};
+    use crate::queue::{QueueConf, Say, seconds};
     let secs = |v: &Option<String>, key: &str, default: f64| -> Result<f64> {
         match v {
             None => Ok(default),
@@ -222,84 +219,7 @@ fn queue_of(q: &QueueT, at: &str, root: &Path) -> Result<crate::queue::QueueConf
     };
     let mut classes = std::collections::BTreeMap::new();
     for (name, c) in &q.classes {
-        if !tracker_name_ok(name) {
-            bail!("{at}: [queue.classes.{name}]: a class's name is letters, digits, - and _");
-        }
-        if name == "auto" {
-            bail!(
-                "{at}: [queue.classes.auto]: \"auto\" is no class's name: queue = \"auto\" asks for the automatic policy"
-            );
-        }
-        let auto = match c.policy.as_deref() {
-            None | Some("plain") => false,
-            Some("auto") => true,
-            Some(other) => {
-                bail!("{at}: [queue.classes.{name}] policy is \"plain\" or \"auto\", not {other:?}")
-            }
-        };
-        if let Some(m) = c.max_slowdown
-            && !(m.is_finite() && m >= 0.0)
-        {
-            bail!(
-                "{at}: [queue.classes.{name}] max_slowdown = {m}: a share of a run's estimate, 0 or more (0.25 is a quarter)"
-            );
-        }
-        let minutes = |v: &Option<String>, key: &str| -> Result<Option<f64>> {
-            v.as_ref()
-                .map(|t| {
-                    seconds(t).map(|s| s / 60.0).ok_or_else(|| {
-                        Error(format!("{at}: [queue.classes.{name}] when.{key} = {t:?}: a number and a unit (\"3 min\")"))
-                    })
-                })
-                .transpose()
-        };
-        let free_disk = match &c.free_disk {
-            None => None,
-            Some(dk) => {
-                let p = expand_home(&dk.path);
-                let p = if p.is_absolute() { p } else { root.join(p) };
-                let Some(b) = parse_bytes(&dk.at_least) else {
-                    bail!(
-                        "{at}: [queue.classes.{name}] free_disk.at_least = {:?}: a size (\"15 GB\")",
-                        dk.at_least
-                    );
-                };
-                Some((p, b))
-            }
-        };
-        if let Some(b) = &c.beside {
-            for other in b.keys() {
-                if !q.classes.contains_key(other) {
-                    bail!("{at}: [queue.classes.{name}] beside names {other:?}, which is no class");
-                }
-            }
-        }
-        classes.insert(
-            name.clone(),
-            Class {
-                name: name.clone(),
-                expected_over: minutes(&c.when.expected_over, "expected_over")?,
-                expected_under: minutes(&c.when.expected_under, "expected_under")?,
-                kinds: c.kinds.clone(),
-                calls: c.calls.clone(),
-                at_once: c.at_once,
-                load_under: c.load_under,
-                free_disk,
-                beside: c
-                    .beside
-                    .as_ref()
-                    .map(|b| b.iter().map(|(k, v)| (k.clone(), v.env.clone())).collect()),
-                max_wait: c
-                    .max_wait
-                    .as_ref()
-                    .map(|_| secs(&c.max_wait, &format!("classes.{name}.max_wait"), 0.0))
-                    .transpose()?,
-                then: c.then,
-                auto,
-                max_slowdown: c.max_slowdown,
-                background: c.background.unwrap_or(false),
-            },
-        );
+        classes.insert(name.clone(), class_of(name, c, at, root, Some(&q.classes))?);
     }
     Ok(QueueConf {
         enabled: q.enabled,
@@ -315,5 +235,104 @@ fn queue_of(q: &QueueT, at: &str, root: &Path) -> Result<crate::queue::QueueConf
         group: q.group.clone(),
         classes,
         ..QueueConf::default()
+    })
+}
+
+/// One class, checked: its name, its policy, its numbers and durations, its disk; with `all`,
+/// that each class `beside` names is one of them. Without `all` (a level's file read alone, as
+/// `check_level` reads it) only what the class says of itself: a key's shape is no matter of
+/// trust, so a class held back until `lt allow` is checked as it is read.
+pub(super) fn class_of(
+    name: &str,
+    c: &super::file::ClassT,
+    at: &str,
+    root: &Path,
+    all: Option<&std::collections::BTreeMap<String, super::file::ClassT>>,
+) -> Result<crate::queue::Class> {
+    use crate::queue::{Class, seconds};
+    let secs = |v: &Option<String>, key: &str, default: f64| -> Result<f64> {
+        match v {
+            None => Ok(default),
+            Some(t) => seconds(t).ok_or_else(|| {
+                Error(format!(
+                    "{at}: [queue] {key} = {t:?}: a number and a unit (\"5 s\", \"3 min\", \"2 h\")"
+                ))
+            }),
+        }
+    };
+    if !tracker_name_ok(name) {
+        bail!("{at}: [queue.classes.{name}]: a class's name is letters, digits, - and _");
+    }
+    if name == "auto" {
+        bail!(
+            "{at}: [queue.classes.auto]: \"auto\" is no class's name: queue = \"auto\" asks for the automatic policy"
+        );
+    }
+    let auto = match c.policy.as_deref() {
+        None | Some("plain") => false,
+        Some("auto") => true,
+        Some(other) => {
+            bail!("{at}: [queue.classes.{name}] policy is \"plain\" or \"auto\", not {other:?}")
+        }
+    };
+    if let Some(m) = c.max_slowdown
+        && !(m.is_finite() && m >= 0.0)
+    {
+        bail!(
+            "{at}: [queue.classes.{name}] max_slowdown = {m}: a share of a run's estimate, 0 or more (0.25 is a quarter)"
+        );
+    }
+    let minutes = |v: &Option<String>, key: &str| -> Result<Option<f64>> {
+        v.as_ref()
+            .map(|t| {
+                seconds(t).map(|s| s / 60.0).ok_or_else(|| {
+                    Error(format!("{at}: [queue.classes.{name}] when.{key} = {t:?}: a number and a unit (\"3 min\")"))
+                })
+            })
+            .transpose()
+    };
+    let free_disk = match &c.free_disk {
+        None => None,
+        Some(dk) => {
+            let p = expand_home(&dk.path);
+            let p = if p.is_absolute() { p } else { root.join(p) };
+            let Some(b) = parse_bytes(&dk.at_least) else {
+                bail!(
+                    "{at}: [queue.classes.{name}] free_disk.at_least = {:?}: a size (\"15 GB\")",
+                    dk.at_least
+                );
+            };
+            Some((p, b))
+        }
+    };
+    if let (Some(b), Some(all)) = (&c.beside, all) {
+        for other in b.keys() {
+            if !all.contains_key(other) {
+                bail!("{at}: [queue.classes.{name}] beside names {other:?}, which is no class");
+            }
+        }
+    }
+    Ok(Class {
+        name: name.to_string(),
+        expected_over: minutes(&c.when.expected_over, "expected_over")?,
+        expected_under: minutes(&c.when.expected_under, "expected_under")?,
+        kinds: c.kinds.clone(),
+        calls: c.calls.clone(),
+        at_once: c.at_once,
+        load_under: c.load_under,
+        free_disk,
+        beside: c
+            .beside
+            .as_ref()
+            .map(|b| b.iter().map(|(k, v)| (k.clone(), v.env.clone())).collect()),
+        max_wait: c
+            .max_wait
+            .as_ref()
+            .map(|_| secs(&c.max_wait, &format!("classes.{name}.max_wait"), 0.0))
+            .transpose()?,
+        then: c.then,
+        auto,
+        max_slowdown: c.max_slowdown,
+        background: c.background.unwrap_or(false),
     })
 }

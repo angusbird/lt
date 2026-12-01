@@ -87,6 +87,7 @@ fn a_class_or_a_shim_asks_for_it_and_the_flag_says_otherwise() {
     let p = Project::new(Some(
         "[time]\nzone = \"UTC\"\n[queue]\nenabled = true\n[queue.classes.bulk]\nkinds = [\"bulk\"]\nbackground = true\n",
     ));
+    p.ok(&["allow", "--yes"]);
     let lines = said(&p, &["run", "bulk"]);
     assert!(lines.iter().all(|l| low(l)), "the class's: {lines:?}");
     if !usual(&p) {
@@ -127,16 +128,58 @@ fn a_class_or_a_shim_asks_for_it_and_the_flag_says_otherwise() {
     );
 }
 
-/// Lowering a priority grants nothing: a project's file not yet allowed may ask for it.
+/// One rule for classes: a class of a project's file not yet allowed is held back whole, its
+/// `background` too, so its runs go at the usual priority until `lt allow`; allowed, they go in
+/// the background.
 #[test]
-fn an_unallowed_file_may_ask_for_the_background() {
+fn an_unallowed_files_class_is_held_back_whole_background_included() {
     let p = Project::utc();
     p.write(
         "linear-time.toml",
         "[time]\nzone = \"UTC\"\n[queue]\nenabled = true\n[queue.classes.bulk]\nkinds = [\"bulk\"]\nbackground = true\n",
     );
+    if usual(&p) {
+        eprintln!(
+            "the test runs at the background's priority already: its held-back half is not checked here"
+        );
+    } else {
+        let lines = said(&p, &["run", "bulk"]);
+        assert!(lines.iter().all(|l| !low(l)), "held back: {lines:?}");
+    }
+    p.ok(&["allow", "--yes"]);
     let lines = said(&p, &["run", "bulk"]);
-    assert!(lines.iter().all(|l| low(l)), "{lines:?}");
+    assert!(lines.iter().all(|l| low(l)), "allowed: {lines:?}");
+}
+
+/// Beside it, where the line is: a shim's own `background`, from a file not yet allowed, still
+/// asks for the background at once (lowering a priority grants nothing).
+#[test]
+fn an_unallowed_files_shim_may_still_ask_for_the_background() {
+    let p = Project::utc();
+    common::programs(&p.path(), &[("prio", SAY)]);
+    p.ok(&["shims", "add", "prio"]);
+    let file = p.path().join("linear-time.shims.toml");
+    let text = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("[shims.prio]\n", "[shims.prio]\nbackground = true\n");
+    std::fs::write(&file, text).unwrap();
+    let files = p.ok(&["config", "files"]);
+    assert!(files.contains("not allowed"), "{files}");
+    p.ok(&["shims", "install"]);
+    let mut c = p.program("prio");
+    c.env(
+        "PATH",
+        format!(
+            "{}:{}:/usr/bin:/bin",
+            p.shims_dir().display(),
+            p.path().join("bin").display()
+        ),
+    );
+    let out = String::from_utf8_lossy(&c.output().unwrap().stdout).into_owned();
+    assert!(
+        out.lines().count() == 2 && out.lines().all(low),
+        "the shim's: {out}"
+    );
 }
 
 /// Where the platform has no background class, the run goes on at the usual priority, says so,
@@ -227,6 +270,7 @@ fn a_background_runs_ticket_carries_its_own_estimate() {
     let p = Project::new(Some(
         "[time]\nzone = \"UTC\"\n[queue]\nenabled = true\npoll = \"0.05 s\"\n[queue.classes.bulk]\nkinds = [\"bulk\"]\nbackground = true\n",
     ));
+    p.ok(&["allow", "--yes"]);
     kept(&p, "bulk", 1.0, false, 20);
     kept(&p, "bulk", 3.0, true, 5);
     let mut run = p

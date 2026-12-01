@@ -128,6 +128,9 @@ pub struct QueueConf {
     pub group: Option<String>,
     /// Runs are classed (and waited) by the classes below with nothing typed.
     pub enabled: bool,
+    /// The classes a project's file not allowed sets, held back until `lt allow`, with that
+    /// file: a run asking for one by name is told so.
+    pub held_classes: BTreeMap<String, std::path::PathBuf>,
     /// Seconds between looks.
     pub poll: f64,
     /// Seconds a waiter waits at most.
@@ -169,6 +172,8 @@ pub struct Queues {
     pub held_off: bool,
     /// `[queue.held] env`: the variables a held run keeps, as they were when it was held.
     pub held_env: Vec<String>,
+    /// What is said of classes held back until `lt allow` (`levels::classes_held`), where any are.
+    pub classes_held: Option<String>,
 }
 
 /// The group a run is in: the flag's or its shim's, else `LINEAR_TIME_GROUP`, else the
@@ -268,6 +273,7 @@ impl Default for QueueConf {
             name: None,
             group: None,
             enabled: false,
+            held_classes: BTreeMap::new(),
             poll: 5.0,
             max_wait: 2.0 * 3600.0,
             then: Then::Run,

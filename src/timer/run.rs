@@ -76,6 +76,29 @@ impl Timer {
             }
             _ => None,
         };
+        // Classed without the classes of a project's file not allowed: said once, so a run no
+        // longer classed as it was (1.0 applied such a class where no farther level set one)
+        // says why at its first run, not only in `lt config`.
+        // Only where the run speaks: never with `--quiet`, nor from a shim whose `say` is `none`
+        // (a tool may read its child's standard error); `lt queue` and `lt doctor` say it too.
+        let speaks = !matches!(
+            speech,
+            Speech::Quiet
+                | Speech::Stderr {
+                    before: false,
+                    after: false
+                }
+        );
+        if waiting.is_some()
+            && speaks
+            && let Some(words) = crate::levels::classes_held(&self.config.levels)
+            && classes_not_yet_said(&self.config)
+        {
+            speak(
+                false,
+                &format!("lt: {words}, so this run is classed without them"),
+            );
+        }
         let held = std::mem::take(&mut self.held);
         let turn = match queue.map(|p| crate::queue::turn_prepared(p, &self.clock, false)) {
             Some(crate::queue::Outcome::Refused(code)) => {
@@ -352,6 +375,32 @@ pub fn run_bare(command: &[String]) -> i32 {
 fn foreground() -> bool {
     // SAFETY: isatty, tcgetpgrp and getpgrp only read the process's and the terminal's state.
     unsafe { libc::isatty(0) == 1 && libc::tcgetpgrp(0) == libc::getpgrp() }
+}
+
+/// The mark in the checkout's state of what was last said at a run of classes held back.
+const CLASSES_SAID: &str = "classes-said";
+
+/// Whether the classes held back now (their files, by path and content) are not yet said at a
+/// run; marked said if so. Said once a file and content, as a moved checkout is: a person who
+/// read the file and chose not to allow it is not told at every run (`lt queue`, `lt doctor` and
+/// `lt config` say it each time).
+fn classes_not_yet_said(c: &crate::config::Config) -> bool {
+    let mut seen = String::new();
+    for f in crate::levels::held_class_files(&c.levels) {
+        let bytes = std::fs::read(&f).unwrap_or_default();
+        seen.push_str(&format!(
+            "{}\0{}\n",
+            f.display(),
+            fsutil::sha256_hex(&bytes)
+        ));
+    }
+    let key = fsutil::sha256_hex(seen.as_bytes());
+    let at = c.state_dir.join(CLASSES_SAID);
+    if std::fs::read_to_string(&at).is_ok_and(|s| s.trim() == key) {
+        return false;
+    }
+    let _ = fsutil::write_by_rename(&at, key.as_bytes());
+    true
 }
 
 /// After a stop: what is left of the command's group is stopped too, a SIGTERM

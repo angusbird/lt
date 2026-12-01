@@ -420,9 +420,15 @@ pub fn turn_prepared(prep: Prep, clock: &Clock, gate_only: bool) -> Outcome {
     // A class asked for by a name no [queue.classes] gives (a misspelling, as a rule) is a
     // class of its own taking one at a time: said, not met in silence.
     if rule.key == "asked" && class != "default" && !conf.classes.contains_key(&class) {
-        eprintln!(
-            "lt: no class {class:?} in [queue.classes]: it queues as a class of its own, one at a time (`lt config` lists the classes)"
-        );
+        match conf.held_classes.get(&class) {
+            Some(file) => eprintln!(
+                "lt: the class {class} waits for `lt allow` in {}: it queues as a class of its own meanwhile, one at a time",
+                file.display()
+            ),
+            None => eprintln!(
+                "lt: no class {class:?} in [queue.classes]: it queues as a class of its own, one at a time (`lt config` lists the classes)"
+            ),
+        }
     }
     if let Err(e) = fsutil::make_dir(&dir) {
         eprintln!("lt: not queued ({}: {e})", dir.display());

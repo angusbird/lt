@@ -29,12 +29,15 @@ pub fn cmd_status(qs: &Queues, clock: &Clock, json: bool, only: Option<&str>) ->
         }
     }
     for q in all {
-        status_one(q, clock, json)?;
+        status_one(q, clock, json, qs.classes_held.as_deref())?;
+    }
+    if !json && let Some(words) = &qs.classes_held {
+        println!("{words}");
     }
     Ok(())
 }
 
-fn status_one(conf: &QueueConf, clock: &Clock, json: bool) -> Result<()> {
+fn status_one(conf: &QueueConf, clock: &Clock, json: bool, held: Option<&str>) -> Result<()> {
     let dir = dir_of(conf).ok_or_else(|| Error("no directory for the queue".into()))?;
     let all = tickets(&dir, conf.age_step)?;
     let m = machine(conf);
@@ -47,6 +50,7 @@ fn status_one(conf: &QueueConf, clock: &Clock, json: bool) -> Result<()> {
             "load_a_core": m.load,
             "free": m.free.iter().map(|(p, f)| (p.display().to_string(), *f)).collect::<BTreeMap<_, _>>(),
             "tickets": all,
+            "classes_held": held,
         });
         println!("{v}");
         return Ok(());

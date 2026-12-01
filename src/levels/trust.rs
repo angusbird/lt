@@ -163,7 +163,9 @@ fn a_tier_raised(v: &Value) -> bool {
     })
 }
 
-const MOVES_RUNS: &str = "moves runs into or out of a farther level's class";
+/// Why every key of a project's class waits for `lt allow`.
+pub const CLASSES: &str =
+    "sets a class of the queue: which runs wait together, and how many go at once";
 const MOVES_WINDOW: &str =
     "changes when a farther level's window starts held runs, or how many at once";
 
@@ -418,76 +420,9 @@ pub const CONFIG: &[Rule] = &[
         "puts runs in another group than a farther level does",
     )
     .within("queue.groups"),
-    rule("{queue}.classes.*.kinds", Changed, MOVES_RUNS).within("{queue}.classes"),
-    rule("{queue}.classes.*.calls", Changed, MOVES_RUNS).within("{queue}.classes"),
-    rule("{queue}.classes.*.when.expected_over", Changed, MOVES_RUNS)
-        .unit(Seconds)
-        .within("{queue}.classes"),
-    rule("{queue}.classes.*.when.expected_under", Changed, MOVES_RUNS)
-        .unit(Seconds)
-        .within("{queue}.classes"),
-    rule(
-        "{queue}.classes.*.at_once",
-        More,
-        "lets more runs go at once, or slow others more, than a farther level does",
-    )
-    .unit(Number),
-    rule(
-        "{queue}.classes.*.load_under",
-        More,
-        "lets more runs go at once, or slow others more, than a farther level does",
-    )
-    .unit(Number),
-    rule(
-        "{queue}.classes.*.max_slowdown",
-        More,
-        "lets more runs go at once, or slow others more, than a farther level does",
-    )
-    .unit(Number),
-    // Lowering a priority grants nothing (an unallowed file may put runs in the background);
-    // taking a farther level's background away gives runs the machine's usual share.
-    rule(
-        "{queue}.classes.*.background",
-        Is(Lit::Bool(false)),
-        "gives a class's runs the usual priority where a farther level puts them in the background",
-    )
-    .default(|| Lit::Bool(false)),
-    rule(
-        "{queue}.classes.*.free_disk.at_least",
-        Less,
-        "lets runs go with less disk free than a farther level does",
-    )
-    .unit(Bytes),
-    rule(
-        "{queue}.classes.*.free_disk.path",
-        Changed,
-        "asks another disk to be free than a farther level does",
-    ),
-    rule(
-        "{queue}.classes.*.beside",
-        Always,
-        "lets runs go beside others, with variables set",
-    ),
-    rule(
-        "{queue}.classes.*.policy",
-        Is(Lit::Word("auto")),
-        "lets runs start beside others where the record says it pays",
-    ),
-    rule(
-        "{queue}.classes.*.max_wait",
-        Less,
-        "lets a waiting run go sooner than a farther level does",
-    )
-    .unit(Seconds)
-    .or("{queue}.max_wait")
-    .default(|| Lit::Num(queue().max_wait)),
-    rule(
-        "{queue}.classes.*.then",
-        Is(Lit::Word("run")),
-        "lets a run that has waited its longest go where a farther level fails it",
-    )
-    .or("{queue}.then")
-    .default(|| Lit::Word("run")),
+    // One rule for classes (1.1): a class says which runs wait together and how many go at
+    // once, and a project's file not allowed sets none, whatever the farther levels set.
+    rule("{queue}.classes.*.*", Always, CLASSES),
     rule(
         "queue.groups.*.exempt",
         Is(Lit::Bool(true)),
@@ -849,10 +784,18 @@ fn lit_words(l: Lit) -> String {
     }
 }
 
-/// A key as docs/trust.md writes it: a name for each `*`.
+/// A key as docs/trust.md writes it: a name for each `*`, and `KEY` for a `*` that follows
+/// one (every key of a named table: `{queue}.classes.NAME.KEY`).
 fn key_words(key: &str) -> String {
-    key.split('.')
-        .map(|p| if p == "*" { "NAME" } else { p })
+    let parts: Vec<&str> = key.split('.').collect();
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| match *p {
+            "*" if i > 0 && parts[i - 1] == "*" => "KEY",
+            "*" => "NAME",
+            other => other,
+        })
         .collect::<Vec<_>>()
         .join(".")
 }
@@ -1097,7 +1040,13 @@ mod tests {
     fn covers(pattern: &str, key: &str) -> bool {
         let p: Vec<&str> = pattern.split('.').collect();
         let k: Vec<&str> = key.split('.').collect();
-        p.len() <= k.len() && p.iter().zip(&k).all(|(a, b)| a == b)
+        // A `*` that follows another stands for any key, as `{queue}.classes.*.*` covers every
+        // key of a class, nested ones too; any other part is matched as it is written.
+        p.len() <= k.len()
+            && p.iter()
+                .zip(&k)
+                .enumerate()
+                .all(|(i, (a, b))| a == b || (*a == "*" && i > 0 && p[i - 1] == "*"))
     }
 
     /// Keys the types offer that the configuration refuses outright, so no level sets them and
@@ -1201,40 +1150,38 @@ mod tests {
     #[test]
     fn a_rule_compares_with_what_is_in_force_without_the_file() {
         let user = "[queue]\nenabled = true\nmax_wait = \"10 min\"\n[queue.classes.heavy]\nkinds = [\"heavy\"]\nat_once = 1\n";
-        // Shorter than the farther level's, else the queue's, else the built-in two hours.
-        assert_eq!(
-            held_of(CONFIG, user, "[queue.classes.heavy]\nmax_wait = \"1 s\"\n"),
-            ["queue.classes.heavy.max_wait"]
-        );
-        assert_eq!(
-            held_of(CONFIG, user, "[queue.classes.heavy]\nmax_wait = \"1 h\"\n"),
-            Vec::<String>::new()
-        );
         assert_eq!(
             held_of(CONFIG, "", "[queues.q]\nmax_wait = \"1 h\"\n"),
             ["queues.q.max_wait"]
         );
-        // A class's matchers: a change, or a new class beside one a farther level defines.
-        assert_eq!(
-            held_of(
-                CONFIG,
-                user,
-                "[queue.classes.heavy]\nkinds = [\"nothing\"]\n"
-            ),
-            ["queue.classes.heavy.kinds"]
-        );
-        assert_eq!(
-            held_of(CONFIG, user, "[queue.classes.heavy]\nkinds = [\"heavy\"]\n"),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            held_of(CONFIG, user, "[queue.classes.aaa]\nkinds = [\"heavy\"]\n"),
-            ["queue.classes.aaa.kinds"]
-        );
-        assert_eq!(
-            held_of(CONFIG, "", "[queue.classes.aaa]\nkinds = [\"heavy\"]\n"),
-            Vec::<String>::new()
-        );
+        // One rule for classes: every key of a class from a file not allowed waits, whatever a
+        // farther level sets (no class, another, the same) and whatever the key says.
+        for farther in ["", user] {
+            for (here, key) in [
+                (
+                    "[queue.classes.heavy]\nmax_wait = \"1 h\"\n",
+                    "queue.classes.heavy.max_wait",
+                ),
+                (
+                    "[queue.classes.heavy]\nkinds = [\"heavy\"]\n",
+                    "queue.classes.heavy.kinds",
+                ),
+                (
+                    "[queue.classes.aaa]\nkinds = [\"heavy\"]\n",
+                    "queue.classes.aaa.kinds",
+                ),
+                (
+                    "[queues.q.classes.c]\nthen = \"run\"\n",
+                    "queues.q.classes.c.then",
+                ),
+            ] {
+                assert_eq!(
+                    held_of(CONFIG, farther, here),
+                    [key],
+                    "{farther:?} {here:?}"
+                );
+            }
+        }
         // Is: only where it changes what is in force.
         assert_eq!(
             held_of(CONFIG, user, "[queue]\nenabled = false\n"),
@@ -1247,14 +1194,6 @@ mod tests {
         assert_eq!(
             held_of(CONFIG, "", "[queue]\nthen = \"run\"\n"),
             Vec::<String>::new()
-        );
-        assert_eq!(
-            held_of(
-                CONFIG,
-                "[queue]\nthen = \"fail\"\n",
-                "[queue.classes.c]\nthen = \"run\"\n"
-            ),
-            ["queue.classes.c.then"]
         );
         // The requests' retries and the record's bound.
         assert_eq!(

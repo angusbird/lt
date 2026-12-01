@@ -21,6 +21,13 @@ fn project(extra: &str) -> Project {
     Project::new(Some(&format!("[time]\nzone = \"UTC\"\n{QUEUE}{extra}")))
 }
 
+/// As `project`, its file allowed: a project's classes apply only once it is.
+fn allowed(extra: &str) -> Project {
+    let p = project(extra);
+    p.ok(&["allow", "--yes"]);
+    p
+}
+
 fn queue_dir(p: &Project, name: Option<&str>) -> PathBuf {
     let base = p.path().join(".user-state/linear-time");
     name.map_or_else(|| base.join("queue"), |n| base.join("queues").join(n))
@@ -176,7 +183,7 @@ fn waiting(p: &Project, queue: Option<&str>) -> usize {
 
 #[test]
 fn a_run_waits_for_its_class_and_goes_when_the_holder_ends() {
-    let p = project("");
+    let p = allowed("");
     let mut holder = hold(&p, None, "heavy", "checks");
     let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "ran"], &[]);
     waiter.queued("the waiter's first word");
@@ -200,7 +207,7 @@ fn a_run_waits_for_its_class_and_goes_when_the_holder_ends() {
 /// `--pid`), and a waiter taken out runs nothing and exits with its own status.
 #[test]
 fn leave_takes_out_the_callers_waiters_and_they_do_not_run() {
-    let p = project("");
+    let p = allowed("");
     let _holder = hold(&p, None, "heavy", "checks");
     // This test starts the waiter and `lt queue leave` both: they share a parent.
     let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "B-RAN"], &[]);
@@ -239,7 +246,7 @@ fn leave_takes_out_the_callers_waiters_and_they_do_not_run() {
 /// and never goes on without the queue's lock: held by another, it fails and takes nothing.
 #[test]
 fn leave_takes_only_this_users_tickets_and_only_under_the_lock() {
-    let p = project("");
+    let p = allowed("");
     let _holder = hold(&p, None, "heavy", "checks");
     let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "E-RAN"], &[]);
     waiter.queued("the waiter's first word");
@@ -291,7 +298,7 @@ fn leave_takes_only_this_users_tickets_and_only_under_the_lock() {
 /// the group, which others may share.
 #[test]
 fn leave_by_group_reaches_a_waiter_started_from_another_shell() {
-    let p = project("");
+    let p = allowed("");
     let _holder = hold(&p, None, "heavy", "checks");
     // Started by a shell of its own, so it shares no parent with `lt queue leave`.
     let lt = env!("CARGO_BIN_EXE_lt");
@@ -353,7 +360,7 @@ fn a_light_run_goes_beside_a_heavy_one_with_the_variable_set() {
 
 #[test]
 fn arrival_is_kept_within_a_class() {
-    let p = project("");
+    let p = allowed("");
     let mut holder = hold(&p, None, "heavy", "checks");
     let first = start(
         &p,
@@ -389,7 +396,7 @@ fn a_dead_holder_is_passed_over() {
 
 #[test]
 fn max_wait_runs_or_fails_as_then_says() {
-    let p = project("");
+    let p = allowed("");
     let mut holder = hold(&p, None, "heavy", "checks");
     let o = p.run(
         &[
@@ -505,7 +512,7 @@ fn a_runs_line_keeps_its_class_and_its_wait() {
 
 #[test]
 fn a_waiter_killed_holds_nothing() {
-    let p = project("");
+    let p = allowed("");
     let mut holder = hold(&p, None, "heavy", "checks");
     let mut waiter = start(&p, &["run", "--queue", "ci", "--", "true"], &[]);
     waiter.queued("the waiter's first word");
@@ -560,6 +567,7 @@ fn the_flag_beats_the_classes_and_no_queue_exempts() {
         ),
     )
     .unwrap();
+    p.ok(&["allow", "--yes"]);
     let mut holder = hold(&p, None, "heavy", "checks");
     let o = p.run(&["run", "--max-wait", "0.2 s", "ci", "--", "true"], None);
     assert!(
@@ -677,7 +685,11 @@ fn a_group_in_a_queue_of_its_own_waits_on_its_own_alone() {
 
 #[test]
 fn what_lets_runs_go_sooner_waits_for_allow() {
-    let p = project("[queue.groups.night]\nexempt = true\n");
+    // The classes the user's own; the project's file sets only the group's `exempt`.
+    let p = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[queue.groups.night]\nexempt = true\n",
+    ));
+    users(&p, QUEUE);
     let held = p.ok(&["config", "files"]);
     assert!(held.contains("not allowed"), "{held}");
     let mut holder = hold(&p, None, "heavy", "checks");
@@ -704,6 +716,7 @@ fn the_load_is_waited_on_and_lt_queue_shows_it() {
             .replace("at_once = 1\n", "at_once = 1\nload_under = 1.0\n"),
     )
     .unwrap();
+    p.ok(&["allow", "--yes"]);
     let o = {
         let mut c = p.command(&["run", "--queue", "--max-wait", "0.2 s", "ci", "--", "true"]);
         c.env("LINEAR_TIME_FAKE_LOAD", "2.5");
@@ -947,15 +960,12 @@ fn auto_with_no_record_of_load_leaves_it_to_the_plain_rule() {
 
 #[test]
 fn a_class_policy_auto_is_a_grant_and_says_so() {
-    let p = project("");
+    // The classes the user's own; the project's file asks for `auto`, which waits for allow.
+    let p = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[queue.classes.heavy]\npolicy = \"auto\"\nmax_slowdown = 0.1\n",
+    ));
+    users(&p, QUEUE);
     let cfg = p.read("linear-time.toml");
-    p.write(
-        "linear-time.toml",
-        &cfg.replace(
-            "[queue.classes.light]",
-            "policy = \"auto\"\nmax_slowdown = 0.1\n[queue.classes.light]",
-        ),
-    );
     let c = p.ok(&["config"]);
     assert!(c.contains("policy plain"), "held back until allowed: {c}");
     p.ok(&["allow", "--yes"]);
@@ -963,10 +973,7 @@ fn a_class_policy_auto_is_a_grant_and_says_so() {
     assert!(c.contains("policy auto (max_slowdown 0.1)"), "{c}");
     p.write(
         "linear-time.toml",
-        &cfg.replace(
-            "[queue.classes.light]",
-            "policy = \"fast\"\n[queue.classes.light]",
-        ),
+        &cfg.replace("policy = \"auto\"", "policy = \"fast\""),
     );
     let e = p.fails(&["config"]);
     assert!(e.contains("policy is \"plain\" or \"auto\""), "{e}");
@@ -1017,6 +1024,7 @@ fn a_queue_placeholder_that_waits_on_the_load_cannot_say() {
     let p = Project::new(Some(
         "[time]\nzone = \"UTC\"\n[queue]\n[queue.classes.heavy]\nkinds = [\"ci\"]\nload_under = 0.5\n",
     ));
+    p.ok(&["allow", "--yes"]);
     for _ in 0..3 {
         p.made_up(common::MadeUp::kind("ci", 30.0));
     }
@@ -1048,7 +1056,7 @@ fn a_queue_placeholder_that_waits_on_the_load_cannot_say() {
 /// a shim's: a misspelt class is a class of its own, one at a time.
 #[test]
 fn a_class_named_but_not_configured_is_said() {
-    let p = project("");
+    let p = allowed("");
     let o = p.run(&["run", "--queue=heavvy", "ci", "--", "true"], None);
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(o.stderr.contains("no class \"heavvy\""), "{}", o.stderr);
@@ -1228,7 +1236,7 @@ fn a_run_left_behind_frees_its_class_once_its_processes_end() {
 /// took it out (exit 79), `gave-up` where `max_wait` passed with `then = "fail"` (exit 75).
 #[test]
 fn a_run_that_leaves_without_running_keeps_a_left_line() {
-    let p = project("");
+    let p = allowed("");
     let _holder = hold(&p, None, "heavy", "checks");
     let waiter = start(&p, &["run", "--queue", "ci", "--", "echo", "L-RAN"], &[]);
     waiter.queued("the waiter's first word");
@@ -1267,4 +1275,222 @@ fn a_run_that_leaves_without_running_keeps_a_left_line() {
         assert!(l["t"].is_number(), "{l}");
         assert!(l.get("held").is_none(), "not a held run: {l}");
     }
+}
+
+/// The class `lt config --for` says a queued run of `kind` would go in, from `dir`.
+fn class_for(p: &Project, dir: &std::path::Path, kind: &str) -> String {
+    let o = p.run_at(
+        dir,
+        &[
+            "config", "--for", "--", "lt", "run", kind, "--queue", "--", "true",
+        ],
+        None,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    o.stdout
+        .lines()
+        .find(|l| l.starts_with("class"))
+        .unwrap_or_else(|| panic!("no class line: {}", o.stdout))
+        .to_string()
+}
+
+/// A class set by a project's file that is not allowed: `many`, for `ci`, eight at once.
+const MANY: &str = "[time]\nzone = \"UTC\"\n[queue.classes.many]\nkinds = [\"ci\"]\nat_once = 8\n";
+
+/// The user's own file, written.
+fn users(p: &Project, text: &str) {
+    let dir = p.path().join(".user-config/linear-time");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), text).unwrap();
+}
+
+/// One rule for classes: a project's file not allowed sets no class, whatever the user's own
+/// levels set: none, another class, or the same class. Every key of its classes is held back
+/// until `lt allow`, and said; allowed, its classes apply.
+#[test]
+fn a_class_from_a_file_not_allowed_waits_for_allow_whatever_the_users_levels_set() {
+    for user in [
+        None,
+        Some("[queue.classes.slow]\nkinds = [\"build\"]\nat_once = 1\n"),
+        Some("[queue.classes.many]\nkinds = [\"x\"]\nat_once = 1\n"),
+    ] {
+        let p = Project::new(Some(MANY));
+        if let Some(u) = user {
+            users(&p, u);
+        }
+        let class = class_for(&p, &p.path(), "ci");
+        assert!(!class.contains("many"), "{user:?}: {class}");
+        let config = p.ok(&["config"]);
+        for key in ["queue.classes.many.kinds", "queue.classes.many.at_once"] {
+            assert!(
+                config.contains(&format!("held back until `lt allow`: {key} =")),
+                "{user:?}: {key}: {config}"
+            );
+        }
+        p.ok(&["allow", "--yes"]);
+        let class = class_for(&p, &p.path(), "ci");
+        assert!(class.contains("many"), "{user:?}, allowed: {class}");
+    }
+}
+
+/// A directory's own file is a project's file too: its classes, not allowed, class no run.
+#[test]
+fn a_class_from_a_directorys_file_not_allowed_waits_for_allow() {
+    let p = Project::new(Some("[time]\nzone = \"UTC\"\n"));
+    p.ok(&["allow", "--yes"]);
+    let sub = p.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(
+        sub.join("linear-time.toml"),
+        "[queue.classes.many]\nkinds = [\"ci\"]\nat_once = 8\n",
+    )
+    .unwrap();
+    let class = class_for(&p, &sub, "ci");
+    assert!(!class.contains("many"), "{class}");
+}
+
+/// A run queued while classes of a file not allowed are held back says so once, on standard
+/// error, naming the file and `lt allow`: whoever finds runs no longer classed after an upgrade
+/// learns why at the first run. Allowed, it says nothing of it.
+#[test]
+fn a_queued_run_says_once_that_classes_wait_for_allow() {
+    let p = Project::new(Some(&format!(
+        "{MANY}[queue.classes.other]\nkinds = [\"y\"]\nat_once = 2\n"
+    )));
+    let file = p.path().join("linear-time.toml").display().to_string();
+    let o = p.run(&["run", "ci", "--queue", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let said: Vec<&str> = o
+        .stderr
+        .lines()
+        .filter(|l| l.contains("classes") && l.contains("lt allow"))
+        .collect();
+    assert_eq!(said.len(), 1, "once: {}", o.stderr);
+    assert!(said[0].contains(&file), "{}", said[0]);
+    let o = p.run(&["run", "ci", "--", "true"], None);
+    assert!(
+        !o.stderr.contains("lt allow"),
+        "a run not queued is not told: {}",
+        o.stderr
+    );
+    p.ok(&["allow", "--yes"]);
+    let o = p.run(&["run", "ci", "--queue", "--", "true"], None);
+    assert!(!o.stderr.contains("lt allow"), "{}", o.stderr);
+}
+
+/// The notice is quiet where the run is: `--quiet` silences it, and a shim prints it only where
+/// its `say` is not `none` (a tool may read its child's standard error). So that it is found,
+/// `lt queue` says it in one line and `lt doctor` warns of each class key held back.
+#[test]
+fn classes_held_back_are_said_where_a_run_is_not_quiet_and_by_queue_and_doctor() {
+    let p = Project::new(Some(MANY));
+    let file = p.path().join("linear-time.toml").display().to_string();
+    let o = p.run(&["run", "ci", "--queue", "--quiet", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(!o.stderr.contains("lt allow"), "--quiet: {}", o.stderr);
+    common::programs(&p.path(), &[("tool", "echo ran")]);
+    p.ok(&["shims", "add", "tool", "--kind", "ci"]);
+    let shims = p.path().join("linear-time.shims.toml");
+    let text = std::fs::read_to_string(&shims)
+        .unwrap()
+        .replace("[shims.tool]\n", "[shims.tool]\nqueue = true\n");
+    std::fs::write(&shims, text).unwrap();
+    p.ok(&["shims", "install"]);
+    let mut c = p.program("tool");
+    c.env(
+        "PATH",
+        format!(
+            "{}:{}:/usr/bin:/bin",
+            p.shims_dir().display(),
+            p.path().join("bin").display()
+        ),
+    );
+    let o = c.output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("ran"));
+    assert!(!err.contains("lt allow"), "a shim saying none: {err}");
+    let listing = p.ok(&["queue"]);
+    assert!(
+        listing.contains(&file) && listing.contains("lt allow"),
+        "{listing}"
+    );
+    let doctor = p.ok(&["doctor", "--only", "trust.held"]);
+    assert!(doctor.contains("queue.classes.many.kinds"), "{doctor}");
+}
+
+/// A user's own class `beside` a class only a file not allowed defines: that entry is passed
+/// over and said where held-back classes are said, naming the user's file and the project's;
+/// every command still runs (1.0 ran it). A `beside` naming a class no file defines is refused,
+/// naming the file it is written in.
+#[test]
+fn beside_a_class_held_back_is_passed_over_and_beside_none_is_refused_where_written() {
+    let p = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[queue.classes.mine]\nkinds = [\"ci\"]\n",
+    ));
+    users(
+        &p,
+        "[queue.classes.heavy]\nkinds = [\"build\"]\nbeside = { mine = {} }\n",
+    );
+    let user = p.path().join(".user-config/linear-time/config.toml");
+    let project = p.path().join("linear-time.toml");
+    let o = p.run(&["run", "build", "--queue", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let listing = p.ok(&["queue"]);
+    assert!(
+        listing.contains("beside")
+            && listing.contains(&user.display().to_string())
+            && listing.contains(&project.display().to_string()),
+        "{listing}"
+    );
+    users(
+        &p,
+        "[queue.classes.heavy]\nkinds = [\"build\"]\nbeside = { nowhere = {} }\n",
+    );
+    let o = p.run(&["queue"], None);
+    assert_ne!(o.code, 0);
+    assert!(
+        o.stderr.contains(&user.display().to_string()) && o.stderr.contains("nowhere"),
+        "{}",
+        o.stderr
+    );
+}
+
+/// The notice is said once a file and its content (a mark in the user's state), so a person who
+/// read the file and chose not to allow it is not told at every run; changed, it is said again.
+/// `lt queue` says it every time, in its JSON too.
+#[test]
+fn the_notice_is_said_once_a_file_and_content_and_lt_queue_says_it_each_time() {
+    let p = Project::new(Some(MANY));
+    let told = |p: &Project| {
+        let o = p.run(&["run", "ci", "--queue", "--", "true"], None);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        o.stderr.contains("wait for `lt allow`")
+    };
+    assert!(told(&p), "the first run is told");
+    assert!(!told(&p), "the second is not");
+    p.write("linear-time.toml", &format!("{MANY}# changed\n"));
+    assert!(told(&p), "a changed file is told again");
+    assert!(!told(&p));
+    for _ in 0..2 {
+        assert!(p.ok(&["queue"]).contains("wait for `lt allow`"));
+        let json = p.ok(&["queue", "--json"]);
+        assert!(json.contains("classes_held"), "{json}");
+    }
+}
+
+/// A class named on the command line that only a file not allowed defines is said to wait for
+/// `lt allow`, naming the file, not taken for a misspelling. (It is not a class meanwhile: the
+/// classes such a file set are taken out whole, so the name finds none.)
+#[test]
+fn a_class_named_that_waits_for_allow_is_said_so() {
+    let p = Project::new(Some(MANY));
+    let file = p.path().join("linear-time.toml").display().to_string();
+    let o = p.run(&["run", "ci", "--queue=many", "--", "true"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains("the class many waits for `lt allow`") && o.stderr.contains(&file),
+        "{}",
+        o.stderr
+    );
+    assert!(!o.stderr.contains("no class \"many\""), "{}", o.stderr);
 }

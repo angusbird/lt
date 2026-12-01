@@ -125,6 +125,22 @@ pub struct Merged {
     pub project: Option<PathBuf>,
     /// The project's root: its file's directory, or the working directory.
     pub root: PathBuf,
+    /// Each `beside` entry passed over because the class it names waits for `lt allow`.
+    pub beside_passed: Vec<BesidePassed>,
+}
+
+/// A class's `beside` entry passed over: the class it names is held back until a file is
+/// allowed (the one rule for classes), so the entry waits with it.
+#[derive(Clone, Debug)]
+pub struct BesidePassed {
+    /// `queue.classes.heavy`, or `queues.q.classes.heavy`.
+    pub class: String,
+    /// The class it names.
+    pub names: String,
+    /// The file the entry is written in.
+    pub at: PathBuf,
+    /// The file not allowed that defines the class it names.
+    pub from: PathBuf,
 }
 
 impl Merged {
@@ -796,8 +812,156 @@ fn level(
         // What a file not yet allowed may not grant waits (`trust::CONFIG`, one table: what
         // each key does, compared with what is in force without the file).
         trust::hold(trust::CONFIG, &mut t, so_far, root, path, held);
+        drop_emptied_classes(&mut t);
     }
     Ok((t, lines))
+}
+
+/// The classes held back (the one rule for classes), by the table they would be in (`queue`,
+/// or `queues.NAME`) and their name, with the file that sets them.
+pub fn held_classes(m: &Merged) -> BTreeMap<(String, String), PathBuf> {
+    let mut out = BTreeMap::new();
+    for h in m.held.iter().filter(|h| h.why == trust::CLASSES) {
+        let parts: Vec<&str> = h.key.split('.').collect();
+        let at = match parts.as_slice() {
+            ["queue", "classes", name, ..] => ("queue".to_string(), (*name).to_string()),
+            ["queues", q, "classes", name, ..] => (format!("queues.{q}"), (*name).to_string()),
+            _ => continue,
+        };
+        out.entry(at).or_insert_with(|| h.path.clone());
+    }
+    out
+}
+
+/// The files whose classes are held back, each once.
+pub fn held_class_files(m: &Merged) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = vec![];
+    for f in held_classes(m).into_values() {
+        if !files.contains(&f) {
+            files.push(f);
+        }
+    }
+    files
+}
+
+/// Where a project's file not allowed sets classes of the queue, held back: what is said of it
+/// (the files, and `lt allow`; each `beside` passed over meanwhile), at a run that queues and by
+/// `lt queue`.
+pub fn classes_held(m: &Merged) -> Option<String> {
+    let files: Vec<String> = held_class_files(m)
+        .iter()
+        .map(|f| f.display().to_string())
+        .collect();
+    if files.is_empty() {
+        return None;
+    }
+    let mut words = format!(
+        "the queue's classes in {} wait for `lt allow` (a project's file not allowed sets no class)",
+        files.join(" and ")
+    );
+    for b in &m.beside_passed {
+        words.push_str(&format!(
+            "; {}'s beside (in {}) names {}, which waits for `lt allow` in {}: passed over meanwhile",
+            b.class,
+            b.at.display(),
+            b.names,
+            b.from.display()
+        ));
+    }
+    Some(words)
+}
+
+/// A key taken out of a table by its parts, where it is there.
+fn remove_path(t: &mut Table, parts: &[&str]) {
+    match parts {
+        [last] => {
+            t.remove(*last);
+        }
+        [first, rest @ ..] => {
+            if let Some(Value::Table(next)) = t.get_mut(*first) {
+                remove_path(next, rest);
+            }
+        }
+        [] => {}
+    }
+}
+
+/// Each class's `beside`, once the levels are combined: an entry naming a class held back is
+/// passed over (and said with the held-back classes), so a user's own class beside a class a
+/// project's file defines runs as it did before that file's classes waited; one naming a class
+/// no file defines is refused, naming the file it is written in.
+fn pass_over_beside(m: &mut Merged) -> Result<()> {
+    let held = held_classes(m);
+    let mut tables: Vec<String> = vec!["queue".into()];
+    if let Some(qs) = m.table.get("queues").and_then(Value::as_table) {
+        tables.extend(qs.keys().map(|q| format!("queues.{q}")));
+    }
+    for at in tables {
+        let Some(Value::Table(classes)) = get(&m.table, &format!("{at}.classes")).cloned() else {
+            continue;
+        };
+        for (name, class) in &classes {
+            let Some(beside) = class.get("beside").and_then(Value::as_table) else {
+                continue;
+            };
+            for other in beside.keys().filter(|o| !classes.contains_key(*o)) {
+                let key = format!("{at}.classes.{name}.beside");
+                // The entry's own origin, else its `beside`'s, else its class's (an empty
+                // table keeps no leaf of its own).
+                let file = [
+                    format!("{key}.{other}"),
+                    key.clone(),
+                    format!("{at}.classes.{name}"),
+                ]
+                .iter()
+                .find_map(|k| match m.origin_within(k) {
+                    Origin::File { path, .. } => Some(path),
+                    _ => None,
+                })
+                .or_else(|| m.project.clone())
+                .unwrap_or_default();
+                let Some(from) = held.get(&(at.clone(), other.clone())) else {
+                    bail!(
+                        "{}: [{at}.classes.{name}] beside names {other:?}, which is no class",
+                        file.display()
+                    );
+                };
+                m.beside_passed.push(BesidePassed {
+                    class: format!("{at}.classes.{name}"),
+                    names: other.clone(),
+                    at: file,
+                    from: from.clone(),
+                });
+            }
+        }
+    }
+    for b in &m.beside_passed {
+        let key = format!("{}.beside.{}", b.class, b.names);
+        let parts: Vec<&str> = key.split('.').collect();
+        remove_path(&mut m.table, &parts);
+    }
+    Ok(())
+}
+
+/// The classes a file not allowed set, emptied by the rule that holds back every key of them,
+/// taken out: an empty class is still a class, and would be found by its name.
+fn drop_emptied_classes(t: &mut Table) {
+    let prune = |q: &mut Table| {
+        if let Some(cs) = q.get_mut("classes").and_then(Value::as_table_mut) {
+            cs.retain(|_, c| c.as_table().is_none_or(|c| !c.is_empty()));
+            if cs.is_empty() {
+                q.remove("classes");
+            }
+        }
+    };
+    if let Some(q) = t.get_mut("queue").and_then(Value::as_table_mut) {
+        prune(q);
+    }
+    if let Some(qs) = t.get_mut("queues").and_then(Value::as_table_mut) {
+        for q in qs.iter_mut().filter_map(|(_, q)| q.as_table_mut()) {
+            prune(q);
+        }
+    }
 }
 
 /// Every level for the working directory `start`, combined.
@@ -850,6 +1014,7 @@ fn read_levels(start: &Path, store: &TrustStore) -> Result<Merged> {
             trusted,
         });
     }
+    pass_over_beside(&mut m)?;
     if let Ok(z) = std::env::var(ENV_ZONE)
         && !z.is_empty()
     {

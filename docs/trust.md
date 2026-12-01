@@ -51,20 +51,7 @@ a key in no row applies at once:
 | config | `queue.held.enabled` | it is `true` | turns held runs back on where a farther level turned them off |
 | config | `queue.held.env` | always | writes the values of the variables it names to disk with each run held |
 | config | `queue.group` | it changes what a farther level set, of a `queue.groups` a farther level sets | puts runs in another group than a farther level does |
-| config | `{queue}.classes.NAME.kinds` | it changes what a farther level set, of a `{queue}.classes` a farther level sets | moves runs into or out of a farther level's class |
-| config | `{queue}.classes.NAME.calls` | it changes what a farther level set, of a `{queue}.classes` a farther level sets | moves runs into or out of a farther level's class |
-| config | `{queue}.classes.NAME.when.expected_over` | it changes what a farther level set, of a `{queue}.classes` a farther level sets | moves runs into or out of a farther level's class |
-| config | `{queue}.classes.NAME.when.expected_under` | it changes what a farther level set, of a `{queue}.classes` a farther level sets | moves runs into or out of a farther level's class |
-| config | `{queue}.classes.NAME.at_once` | it is larger than a farther level's | lets more runs go at once, or slow others more, than a farther level does |
-| config | `{queue}.classes.NAME.load_under` | it is larger than a farther level's | lets more runs go at once, or slow others more, than a farther level does |
-| config | `{queue}.classes.NAME.max_slowdown` | it is larger than a farther level's | lets more runs go at once, or slow others more, than a farther level does |
-| config | `{queue}.classes.NAME.background` | it is `false` | gives a class's runs the usual priority where a farther level puts them in the background |
-| config | `{queue}.classes.NAME.free_disk.at_least` | it is smaller than a farther level's | lets runs go with less disk free than a farther level does |
-| config | `{queue}.classes.NAME.free_disk.path` | it changes what a farther level set | asks another disk to be free than a farther level does |
-| config | `{queue}.classes.NAME.beside` | always | lets runs go beside others, with variables set |
-| config | `{queue}.classes.NAME.policy` | it is `"auto"` | lets runs start beside others where the record says it pays |
-| config | `{queue}.classes.NAME.max_wait` | it is smaller than a farther level's, else `{queue}.max_wait`, else the built-in | lets a waiting run go sooner than a farther level does |
-| config | `{queue}.classes.NAME.then` | it is `"run"` | lets a run that has waited its longest go where a farther level fails it |
+| config | `{queue}.classes.NAME.KEY` | always | sets a class of the queue: which runs wait together, and how many go at once |
 | config | `queue.groups.NAME.exempt` | it is `true` | lets a group's runs never wait |
 | config | `queue.groups.NAME.uses_queue` | always | moves a group out of the queue others wait in |
 | config | `queue.groups.NAME.class` | it is `"auto"` | lets a group's runs start beside others where the record says it pays |

@@ -564,6 +564,22 @@ pub fn check_level(text: &str, at: &str) -> Result<()> {
     // A name's shape is no matter of trust: checked here, in the file as it is, before trust
     // holds anything back, so `lt allow` never accepts a file every later command refuses.
     queue::held_env(file.queue.held.env.as_deref().unwrap_or_default(), at)?;
+    // So is a class's: each checked as it says itself (what `beside` names is checked once the
+    // levels are combined), so a class held back until `lt allow` is never allowed broken.
+    for (name, c) in &file.queue.classes {
+        queue::class_of(name, c, at, Path::new("/"), None)?;
+    }
+    for (q, n) in &file.queues {
+        for (name, c) in &n.classes {
+            queue::class_of(
+                name,
+                c,
+                &format!("{at}: [queues.{q}]"),
+                Path::new("/"),
+                None,
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -759,6 +775,17 @@ fn load_at_as(dir: &Path, required: bool, check_state: bool) -> Result<Config> {
     if check_state {
         crate::state::check(&c.root, &c.state_dir)?;
     }
+    // The classes held back until `lt allow`, by queue, and what is said of them.
+    for ((at, name), file) in crate::levels::held_classes(&levels) {
+        let q = match at.strip_prefix("queues.") {
+            Some(n) => c.queue.named.get_mut(n),
+            None => Some(&mut c.queue.default),
+        };
+        if let Some(q) = q {
+            q.held_classes.insert(name, file);
+        }
+    }
+    c.queue.classes_held = crate::levels::classes_held(&levels);
     c.levels = levels;
     Ok(c)
 }
