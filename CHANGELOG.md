@@ -8,6 +8,37 @@ keeps are what a version number promises.
 
 ## [Unreleased]
 
+### Added
+
+- **Runs held for later** (the `held` feature, on by default): `[queue.windows.NAME]` sets the
+  hours in which held runs start (`from`, `until`, `end_by`, `days`, `at_once`); `lt queue hold
+  --for TEXT [--window W] [--asker NAME] KIND -- CMD` holds a run and prints its number and the
+  window's plan; `lt queue held` prints each window's plan (each run's estimate, when it would
+  start and end, and warnings where the window will not fit them, where a run has no estimate,
+  where an estimate is drawn from a wider family, not the kind's own, and where two windows
+  that both hold runs overlap); `lt queue show N` and `lt queue cancel N`;
+  `{{queue start #N}}` and `{{queue end #N}}` in the stamps; `[queue.held] enabled = false`
+  turns holding off; `[queue.held] env` names the variables a held run keeps as they were when
+  it was held, beside the three it always keeps: `PATH`, `LINEAR_TIME_CONFIG` and the group.
+  Held runs are kept in your state for the checkout (`held/N/`), readable by you alone, under
+  the one configuration they were held under; a later lt's held runs are left alone.
+- **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
+  configuration strictly, so at every command it stops, naming the file and the line, with:
+
+  ```text
+  unknown field `windows`, expected one of `enabled`, `poll`, `max_wait`, `then`, `say`, `dir`, `age_step`, `group`, `classes`, `groups`
+  ```
+
+  (or ``unknown field `held` `` with the same list). Its cause is a `[queue.windows.NAME]` or
+  `[queue.held]` table that 1.0 does not know. Upgrade, or put the windows in your own file
+  (`~/.config/linear-time/config.toml`) until everyone who reads the project's file has 1.1.
+
+### Fixed
+
+- `docs/configuration.md` said a `[queues.NAME]` table takes `[queue]`'s groups too; it never
+  did (lt refuses groups there and always has). The page now says that groups, windows and
+  held runs are `[queue]`'s alone.
+
 ## [1.0.0] - 2026-11-30
 
 The first release.

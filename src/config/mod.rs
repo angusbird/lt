@@ -25,7 +25,9 @@ mod tests;
 mod timer;
 pub use example::EXAMPLE;
 pub(crate) use file::FileT;
-use file::{Amount, ArchiveT, DataT, IndexT, IssuesT, LogT, ModelT, QueueT, RequestsT, TrackerT};
+use file::{
+    Amount, ArchiveT, DataT, IndexT, IssuesT, LogT, ModelT, QueueT, RequestsT, TrackerT, WindowT,
+};
 pub use file::{parse_bytes, parse_days};
 pub use issues::{Archive, Bodies, Group, Index, Level, Tracker, TrackerKind};
 use issues::{tracker_name_ok, tracker_of};
@@ -557,9 +559,12 @@ pub fn check_level(text: &str, at: &str) -> Result<()> {
             "{at}: [timer] shims is gone: a list would be replaced whole by a nearer level. Define each in linear-time.shims.toml as [shims.NAME] (an empty table for the plain case), or `lt shims add NAME`"
         );
     }
-    toml::from_str::<FileT>(text)
-        .map(|_| ())
-        .map_err(|e| Error(format!("{at}: {}", e.to_string().trim_end())))
+    let file = toml::from_str::<FileT>(text)
+        .map_err(|e| Error(format!("{at}: {}", e.to_string().trim_end())))?;
+    // A name's shape is no matter of trust: checked here, in the file as it is, before trust
+    // holds anything back, so `lt allow` never accepts a file every later command refuses.
+    queue::held_env(file.queue.held.env.as_deref().unwrap_or_default(), at)?;
+    Ok(())
 }
 
 /// The configuration for the working directory, from every level. Required: an error where

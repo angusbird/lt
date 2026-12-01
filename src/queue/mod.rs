@@ -43,6 +43,7 @@ mod props;
 mod tests;
 mod tickets;
 mod turn;
+pub mod window;
 pub use auto::{
     Auto, AutoKind, FIT_MIN_RUNS, FIT_MIN_SPREAD, LoadFit, Sample, auto, auto_line, fit_load,
 };
@@ -162,6 +163,12 @@ pub struct Group {
 pub struct Queues {
     pub default: QueueConf,
     pub named: BTreeMap<String, QueueConf>,
+    /// `[queue.windows.NAME]`: when runs held for later are started.
+    pub windows: BTreeMap<String, window::Window>,
+    /// `[queue.held] enabled = false`: no run is held, and no window read.
+    pub held_off: bool,
+    /// `[queue.held] env`: the variables a held run keeps, as they were when it was held.
+    pub held_env: Vec<String>,
 }
 
 /// The group a run is in: the flag's or its shim's, else `LINEAR_TIME_GROUP`, else the

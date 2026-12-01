@@ -448,6 +448,7 @@ fn expect_by(tree: &Node, path: &[String], units: Option<f64>, how: Answer) -> O
         explain: None,
         now: 0.0,
         ends: 0.0,
+        borrowed: (!whole).then_some(name),
     })
 }
 

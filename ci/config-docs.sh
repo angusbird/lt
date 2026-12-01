@@ -17,7 +17,9 @@
 # whose table the page describes in one row (`retry = { times = ..., first = ... }`) is named
 # when that row names each of its further parts. Three tables take another's keys, as the page
 # says: `[trackers.NAME.requests]` `[issues.requests]`'s, `[trackers.NAME.archive]`
-# `[issues.archive]`'s, and `[queues.NAME]` `[queue]`'s.
+# `[issues.archive]`'s, and `[queues.NAME]` `[queue]`'s but its groups, windows and held runs,
+# which are `[queue]`'s alone (the configuration refuses them under `[queues.NAME]`; any such
+# key the shapes still name is matched to `[queue]`'s row here, so it is never unlisted).
 #
 # Plain sh and awk (any POSIX awk: mawk, BSD's, GNU's), so it runs in CI's image and on macOS
 # with nothing built.

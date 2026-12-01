@@ -574,6 +574,14 @@ pub fn list() {
 pub fn remove(from: &Path, force: bool) -> Result<()> {
     let (from, rec) = one_of_mine(from)?;
     let waiting = waiting_in(&from.join("issues"));
+    let held = held_in(&from);
+    if held > 0 && !force {
+        crate::bail!(
+            "{}: {held} run(s) held, never started, are in it: look at them (`lt queue held` in its checkout), then `lt state remove --force {}`",
+            from.display(),
+            from.display()
+        );
+    }
     if waiting > 0 && !force {
         crate::bail!(
             "{}: {waiting} write(s) wait in it, never sent: look at them (`lt state list`), then `lt state remove --force {}`",
@@ -600,6 +608,23 @@ pub fn remove(from: &Path, force: bool) -> Result<()> {
     }
     println!("removed {} (the state of {})", from.display(), rec.root);
     Ok(())
+}
+
+/// How many runs held for later in a checkout's state are still to start.
+#[cfg(feature = "held")]
+fn held_in(state: &Path) -> usize {
+    crate::held::still_held(state)
+}
+
+/// In a build without held runs, every held run's directory there is counted: this lt cannot
+/// read which have been cancelled, and removes none unasked.
+#[cfg(not(feature = "held"))]
+fn held_in(state: &Path) -> usize {
+    std::fs::read_dir(state.join("held")).map_or(0, |rd| {
+        rd.flatten()
+            .filter(|e| e.path().join("run.json").is_file())
+            .count()
+    })
 }
 
 /// A directory given on the command line that is one of this user's projects' states, by its

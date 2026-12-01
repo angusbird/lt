@@ -11,6 +11,8 @@ use crate::error::Result;
 mod args;
 #[cfg(all(feature = "issues", not(feature = "github")))]
 pub use args::NO_GITHUB;
+#[cfg(not(feature = "held"))]
+pub use args::NO_HELD;
 #[cfg(not(feature = "issues"))]
 pub use args::NO_ISSUES;
 #[cfg(all(feature = "issues", not(feature = "sql")))]
@@ -324,9 +326,23 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             );
         }
         Cmd::Queue { cmd, queue, json } => {
+            let cmd = cmd.unwrap_or(QueueCmd::Status);
+            if queue.is_some()
+                && matches!(
+                    cmd,
+                    QueueCmd::Hold { .. }
+                        | QueueCmd::Held { .. }
+                        | QueueCmd::Show { .. }
+                        | QueueCmd::Cancel { .. }
+                )
+            {
+                crate::bail!(
+                    "--queue NAME is no word of hold, held, show or cancel: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
+                );
+            }
             let c = config::load(false)?;
             let clock = c.clock()?;
-            match cmd.unwrap_or(QueueCmd::Status) {
+            match cmd {
                 QueueCmd::Status => {
                     crate::queue::cmd_status(&c.queue, &clock, json, queue.as_deref())?;
                 }
@@ -364,6 +380,44 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     let n = crate::queue::cmd_leave(&c.queue, &who)?;
                     println!("{n} waiting ticket(s) taken out");
                 }
+                #[cfg(feature = "held")]
+                QueueCmd::Hold {
+                    window,
+                    for_,
+                    asker,
+                    kind,
+                    command,
+                } => {
+                    let c = config::load(true)?;
+                    let h = crate::held::commands::Hold {
+                        window: window.as_deref(),
+                        for_: &for_,
+                        asker: asker.as_deref(),
+                        kind: &kind,
+                        argv: &command,
+                    };
+                    crate::held::commands::cmd_hold(&c, &h, json)?;
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Held { window } => {
+                    let c = config::load(true)?;
+                    crate::held::commands::cmd_held(&c, window.as_deref(), json)?;
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Show { id } => {
+                    let c = config::load(true)?;
+                    crate::held::commands::cmd_show(&c, &id, json)?;
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Cancel { id, by } => {
+                    let c = config::load(true)?;
+                    crate::held::commands::cmd_cancel(&c, &id, by.as_deref())?;
+                }
+                #[cfg(not(feature = "held"))]
+                QueueCmd::Hold { .. }
+                | QueueCmd::Held { .. }
+                | QueueCmd::Show { .. }
+                | QueueCmd::Cancel { .. } => crate::bail!("{}", args::NO_HELD),
             }
         }
         Cmd::Config {

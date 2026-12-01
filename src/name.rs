@@ -41,6 +41,8 @@ pub enum Rule {
     IndexFile,
     /// A queue's ticket's id, as lt makes them: digits, with `-` between.
     Ticket,
+    /// A run held for later, by its number: digits, not beginning with 0.
+    Held,
     /// A shim's program: letters, digits, `.`, `_`, `+` and `-`, not beginning with `.`,
     /// `_` or `-`, and neither `lt` nor `linear-time` in any case.
     Program,
@@ -66,6 +68,7 @@ impl Rule {
             Rule::Zip => "an archive's zip is named `YYYY.zip` or `YYYY-MM.zip`",
             Rule::IndexFile => "an index file is named `TABLE-K.arrow`",
             Rule::Ticket => "a ticket's id is digits, with `-` between",
+            Rule::Held => "a held run's id is a number from 1, digits alone",
             Rule::Program => {
                 "a program's name is letters, digits, `.`, `_`, `+` and `-`, not beginning with `.`, `_` or `-`, and not lt's own"
             }
@@ -90,6 +93,12 @@ impl Rule {
                         && !text.ends_with('-')
                         && !text.contains("--")
                         && text.chars().all(|c| c.is_ascii_digit() || c == '-')
+                }
+                Rule::Held => {
+                    !text.is_empty()
+                        && text.len() <= 18
+                        && !text.starts_with('0')
+                        && text.chars().all(|c| c.is_ascii_digit())
                 }
                 Rule::Program => {
                     !text.starts_with(['_', '-'])
@@ -172,7 +181,7 @@ pub mod of {
         )*};
     }
     kinds!(
-        Key, Page, Zip, IndexFile, Ticket, Program, Command, Machine, Config
+        Key, Page, Zip, IndexFile, Ticket, Held, Program, Command, Machine, Config
     );
 }
 
@@ -332,6 +341,7 @@ mod tests {
             Rule::Zip,
             Rule::IndexFile,
             Rule::Ticket,
+            Rule::Held,
             Rule::Program,
             Rule::Command,
             Rule::Machine,
@@ -363,6 +373,8 @@ mod tests {
             Rule::Ticket.holds("000000000001764000000000-4242") && Rule::Ticket.holds("000001")
         );
         assert!(!Rule::Ticket.holds("1-") && !Rule::Ticket.holds("x1"));
+        assert!(Rule::Held.holds("1") && Rule::Held.holds("120"));
+        assert!(!Rule::Held.holds("0") && !Rule::Held.holds("01") && !Rule::Held.holds("1-2"));
         assert!(Rule::Program.holds("cargo") && Rule::Program.holds("g++"));
         assert!(!Rule::Program.holds("LT") && !Rule::Program.holds("-x"));
         assert!(

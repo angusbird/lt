@@ -71,6 +71,11 @@ use {f_github, f_issues, f_none, f_sql};
 pub const NO_ISSUES: &str = "this lt was built without the `issues` feature, which `lt issue` needs: \
                              install it again with that feature, which is on by default (cargo install --path . or --git)";
 
+/// What the held runs' commands answer in a build without them.
+#[cfg(not(feature = "held"))]
+pub const NO_HELD: &str = "this lt was built without the `held` feature, which runs held for later need: \
+                           install it again with that feature, which is on by default (cargo install --path . or --git)";
+
 /// What a GitHub tracker answers in a build without its adapter.
 #[cfg(all(feature = "issues", not(feature = "github")))]
 pub const NO_GITHUB: &str = "this lt was built without the `github` feature, which a tracker of kind \"github\" needs: \
@@ -161,7 +166,8 @@ pub(super) enum Cmd {
         /// One queue alone (`default` is `[queue]`'s; others are `[queues.NAME]`)
         #[arg(long, value_name = "NAME", global = true)]
         queue: Option<String>,
-        /// As JSON, one object per queue
+        /// As JSON: one object per queue; for `hold`, its number and its window's plan; for
+        /// `held`, the plans; for `show`, the run
         #[arg(long, global = true)]
         json: bool,
     },
@@ -713,6 +719,44 @@ pub enum QueueCmd {
         /// Every waiting run of this group that runs as you
         #[arg(long, value_name = "GROUP")]
         group: Option<String>,
+    },
+    /// Hold a run for later, to be started inside a window (`[queue.windows.NAME]`): says its
+    /// number and the window's plan, with each held run's estimate and what will not fit
+    Hold {
+        /// The window (needed where more than one is set)
+        #[arg(long, value_name = "NAME")]
+        window: Option<String>,
+        /// What the run is for, for whoever reads it later
+        #[arg(long = "for", value_name = "TEXT")]
+        for_: String,
+        /// Who asked for it (any name the project gives meaning to)
+        #[arg(long, value_name = "NAME")]
+        asker: Option<String>,
+        /// A kind, as given to `lt run`
+        kind: String,
+        /// The command and its arguments, after `--`
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+    /// What is held for each window (or the one named by --window), with the plan: each run's
+    /// estimate, when it would start and end if the window opens on time, and the warnings
+    Held {
+        /// One window alone
+        #[arg(long, value_name = "NAME")]
+        window: Option<String>,
+    },
+    /// One held run whole: what it runs, where, what for, and what has happened to it
+    Show {
+        /// Its number (`3` or `#3`, as `lt queue held` shows it)
+        id: String,
+    },
+    /// Take a held run out before it runs
+    Cancel {
+        /// Its number (`3` or `#3`)
+        id: String,
+        /// Who cancels it, kept with it
+        #[arg(long, value_name = "NAME")]
+        by: Option<String>,
     },
 }
 

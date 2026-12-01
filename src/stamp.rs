@@ -13,6 +13,7 @@
 //! | `{{ends K}}` | when a run of K started now should end |
 //! | `{{due K}}` | when the run of K now going should end (its start plus its estimate) |
 //! | `{{queue start K}}`, `{{queue end K}}` | when a run of K queued now would be expected to start, and to end |
+//! | `{{queue start #N}}`, `{{queue end #N}}` | when the run held for later as #N would start, and end, if its window opens on time |
 //! | `{{commit}}`, `{{commit REV}}` | when a commit was made (HEAD where none is named) |
 //! | `{{file PATH}}` | when a file was last changed (PATH from the stamped file's directory) |
 //!
@@ -394,8 +395,7 @@ impl Stamper {
                 Ok(self.clock.show(run.t0.unwrap_or(0.0) + est * 60.0, f))
             }
             "queue" => {
-                let usage =
-                    "queue takes start or end, then a kind or a call: {{queue start <kind>}}";
+                let usage = "queue takes start or end, then a kind, a call or a held run's number: {{queue start <kind>}}, {{queue end #3}}";
                 let asked = arg.ok_or_else(|| Error(usage.into()))?;
                 let (which, k) = asked
                     .split_once(char::is_whitespace)
@@ -403,6 +403,17 @@ impl Stamper {
                     .filter(|(w, k)| matches!(*w, "start" | "end") && !k.is_empty())
                     .ok_or_else(|| Error(usage.into()))?;
                 let f = moment_form(form)?;
+                // `#N`: a run held for later, by its number (a kind never begins with `#`).
+                if k.starts_with('#') {
+                    #[cfg(feature = "held")]
+                    {
+                        let c = self.timer(word)?.config.clone();
+                        let at = crate::held::commands::moment(&c, k, which == "end")?;
+                        return Ok(self.clock.show(at, f));
+                    }
+                    #[cfg(not(feature = "held"))]
+                    bail!("{}", crate::cli::NO_HELD);
+                }
                 let t = self.timer(word)?;
                 let at = t.queue_start(k)?;
                 if which == "start" {

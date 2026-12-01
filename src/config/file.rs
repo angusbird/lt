@@ -34,6 +34,27 @@ pub(super) struct QueueT {
     pub(super) group: Option<String>,
     pub(super) classes: std::collections::BTreeMap<String, ClassT>,
     pub(super) groups: std::collections::BTreeMap<String, GroupT>,
+    pub(super) windows: std::collections::BTreeMap<String, WindowT>,
+    pub(super) held: HeldT,
+}
+
+/// `[queue.windows.NAME]`: the hours runs held for later are started in (`queue::window`).
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub(super) struct WindowT {
+    pub(super) from: Option<String>,
+    pub(super) until: Option<String>,
+    pub(super) end_by: Option<String>,
+    pub(super) days: Option<Vec<String>>,
+    pub(super) at_once: Option<u32>,
+}
+
+/// `[queue.held]`: runs held for later, as a whole.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub(super) struct HeldT {
+    pub(super) enabled: Option<bool>,
+    pub(super) env: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default)]

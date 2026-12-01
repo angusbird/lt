@@ -231,6 +231,10 @@ pub struct Estimate {
     pub now: f64,
     #[serde(skip)]
     pub ends: f64,
+    /// Where the answer is not from runs of the call or kind asked about but from a family
+    /// above it: that family's words (empty: every run), so it is never shown as its own.
+    #[serde(skip)]
+    pub borrowed: Option<String>,
 }
 
 pub struct Timer {

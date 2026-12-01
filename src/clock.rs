@@ -138,6 +138,25 @@ impl Clock {
         )
     }
 
+    /// The date here at a moment.
+    pub fn date_at(&self, epoch: f64) -> jiff::civil::Date {
+        self.zoned(epoch).date()
+    }
+
+    /// The moment a time of day (minutes since midnight) falls on a date here; where the
+    /// clocks skip that time, the moment as far past the gap (jiff's `compatible`).
+    pub fn local(&self, date: jiff::civil::Date, minutes: u16) -> Option<f64> {
+        let (h, m) = (
+            i8::try_from(minutes / 60).ok()?,
+            i8::try_from(minutes % 60).ok()?,
+        );
+        let z = date
+            .at(h, m, 0, 0)
+            .to_zoned_datetime(self.tz.clone())
+            .ok()?;
+        Some(to_epoch(z.timestamp()))
+    }
+
     /// The hour of the day now, here.
     pub fn hour(&self) -> i8 {
         self.zoned(self.epoch()).hour()

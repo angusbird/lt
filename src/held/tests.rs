@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The plan on its own: the lanes, the warnings, and a borrowed estimate never shown as a
+//! kind's own.
+
+use super::plan::{estimate_words, plan};
+use super::{Entry, Event, Held, State};
+use crate::clock::Clock;
+use crate::queue::window::{Opening, Window};
+use crate::timer::Estimate;
+
+fn entry(id: u64, kind: &str) -> Entry {
+    Entry {
+        run: Held {
+            version: super::VERSION,
+            id,
+            kind: kind.into(),
+            argv: vec!["true".into()],
+            dir: ".".into(),
+            window: "night".into(),
+            for_: "x".into(),
+            asker: None,
+            group: None,
+            added: 0.0,
+            host: "h".into(),
+            path: Some("/usr/bin:/bin".into()),
+            config: None,
+            env: std::collections::BTreeMap::new(),
+        },
+        state: State::Held,
+        events: vec![Event {
+            event: "held".into(),
+            t: 0.0,
+            by: None,
+        }],
+    }
+}
+
+fn est(minutes: f64, borrowed: Option<&str>) -> Estimate {
+    Estimate {
+        minutes,
+        low: minutes * 0.8,
+        high: minutes * 1.5,
+        runs: 4,
+        basis: "runs of `x`".into(),
+        rung: "tree",
+        explain: None,
+        now: 0.0,
+        ends: 0.0,
+        borrowed: borrowed.map(String::from),
+    }
+}
+
+fn window() -> Window {
+    Window {
+        name: "night".into(),
+        from: 5,
+        until: 510,
+        end_by: Some(540),
+        days: [true; 7],
+        at_once: 1,
+    }
+}
+
+#[test]
+fn a_borrowed_estimate_is_said_to_be_one_and_counted() {
+    let clock = Clock::fixed("UTC", "2031-03-04T10:00:00Z").unwrap();
+    let now = clock.epoch();
+    let o = Opening {
+        open: now + 3600.0,
+        until: now + 7200.0,
+        end_by: now + 9000.0,
+    };
+    let held = [entry(1, "ci"), entry(2, "long-main"), entry(3, "new")];
+    let p = plan(&window(), o, now, &held, &clock, |k| match k {
+        "ci" => Some(est(30.0, None)),
+        "long-main" => Some(est(58.0, Some("long"))),
+        _ => None,
+    });
+    assert_eq!(p.rows.len(), 3);
+    assert!(estimate_words(&p.rows[0]).ends_with("from 4 runs of `x`)"));
+    assert!(
+        estimate_words(&p.rows[1]).contains("from the wider family `long`, not this kind's own"),
+        "{}",
+        estimate_words(&p.rows[1])
+    );
+    assert_eq!(estimate_words(&p.rows[2]), "no estimate");
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.starts_with("#2 has an estimate from a wider family")),
+        "{:?}",
+        p.warnings
+    );
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.starts_with("#3 has no estimate")),
+        "{:?}",
+        p.warnings
+    );
+    // In turn, from the opening: 30 min, then 58.
+    assert!((p.rows[1].start - (o.open + 1800.0)).abs() < 1e-6);
+    assert!((p.end - (o.open + 88.0 * 60.0)).abs() < 1e-6);
+}
+
+#[test]
+fn a_cancelled_run_or_another_windows_is_not_in_the_plan() {
+    let clock = Clock::fixed("UTC", "2031-03-04T10:00:00Z").unwrap();
+    let now = clock.epoch();
+    let o = Opening {
+        open: now,
+        until: now + 3600.0,
+        end_by: now + 3600.0,
+    };
+    let mut gone = entry(1, "ci");
+    gone.state = State::Cancelled;
+    let mut other = entry(2, "ci");
+    other.run.window = "noon".into();
+    let p = plan(
+        &window(),
+        o,
+        now,
+        &[gone, other, entry(3, "ci")],
+        &clock,
+        |_| Some(est(10.0, None)),
+    );
+    assert_eq!(p.rows.iter().map(|r| r.id).collect::<Vec<_>>(), [3]);
+}
+
+#[test]
+fn a_state_is_the_fold_of_its_events_and_an_unknown_one_leaves_it_alone() {
+    let ev = |e: &str| Event {
+        event: e.into(),
+        t: 0.0,
+        by: None,
+    };
+    assert_eq!(super::state_of(&[ev("held")]), State::Held);
+    let s = super::state_of(&[ev("held"), ev("started")]);
+    assert_eq!(s, State::Unknown("started".into()));
+    assert!(s.left_alone());
+    assert!(!State::Held.left_alone() && !State::Cancelled.left_alone());
+    assert!(State::Later(2).left_alone());
+    assert_eq!(
+        super::state_of(&[ev("held"), ev("cancelled")]),
+        State::Cancelled
+    );
+}
+
+fn env_of(run: &Held, shims: Option<&str>) -> std::collections::BTreeMap<String, Option<String>> {
+    super::env_for(run, shims.map(std::path::Path::new))
+        .into_iter()
+        .collect()
+}
+
+#[test]
+fn a_held_run_runs_with_what_it_was_held_with() {
+    let mut e = entry(1, "ci");
+    e.run.group = Some("night-owls".into());
+    e.run.env.insert("SET".into(), Some("one".into()));
+    e.run.env.insert("UNSET".into(), None);
+    let env = env_of(&e.run, Some("/state/shims"));
+    assert_eq!(env["PATH"].as_deref(), Some("/state/shims:/usr/bin:/bin"));
+    assert_eq!(env["SET"].as_deref(), Some("one"));
+    // Unset when held: unset when run, whatever the starter's environment has.
+    assert_eq!(env["UNSET"], None);
+    assert!(env.contains_key("UNSET"));
+    assert_eq!(env["LINEAR_TIME_GROUP"].as_deref(), Some("night-owls"));
+    assert_eq!(env["LINEAR_TIME_CONFIG"], None);
+    assert_eq!(env["LINEAR_TIME_DEPTH"], None);
+}
+
+#[test]
+fn the_shims_go_first_once_whether_or_not_they_were_on_path() {
+    let mut e = entry(1, "ci");
+    e.run.path = Some("/usr/bin:/state/shims:/bin".into());
+    assert_eq!(
+        env_of(&e.run, Some("/state/shims"))["PATH"].as_deref(),
+        Some("/state/shims:/usr/bin:/bin")
+    );
+    e.run.path = None;
+    assert_eq!(
+        env_of(&e.run, Some("/state/shims"))["PATH"].as_deref(),
+        Some("/state/shims")
+    );
+}
+
+/// A number another writer has taken (its directory made, nothing in it yet) is never taken
+/// again: the next is used, and the directory in the way is left as it is.
+#[test]
+fn a_number_taken_by_another_is_passed_for_the_next() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path();
+    std::fs::create_dir_all(state.join("held/2")).unwrap();
+    let run = super::add(state, entry(0, "ci").run, None).unwrap();
+    assert_eq!(run.id, 3);
+    assert!(state.join("held/3/run.json").is_file());
+    assert_eq!(std::fs::read_dir(state.join("held/2")).unwrap().count(), 0);
+    // And a directory made in the way of the very number it would take.
+    assert!(!crate::fsutil::make_dir_new(&state.join("held/2")).unwrap());
+}
+
+/// No more lanes than runs, whatever `at_once` says; the runs still go side by side.
+#[test]
+fn the_lanes_are_no_more_than_the_runs() {
+    let clock = Clock::fixed("UTC", "2031-03-04T10:00:00Z").unwrap();
+    let now = clock.epoch();
+    let o = Opening {
+        open: now,
+        until: now + 3600.0,
+        end_by: now + 3600.0,
+    };
+    let mut w = window();
+    w.at_once = u32::MAX;
+    let p = plan(
+        &w,
+        o,
+        now,
+        &[entry(1, "ci"), entry(2, "ci")],
+        &clock,
+        |_| Some(est(10.0, None)),
+    );
+    assert!((p.rows[1].start - now).abs() < 1e-6);
+    assert!((p.end - (now + 600.0)).abs() < 1e-6);
+}
+
+/// A window whose `from` the zone's spring change moves past `until` opens at `until`.
+#[test]
+fn an_opening_never_opens_after_its_until() {
+    let clock = Clock::fixed("America/Chicago", "2031-03-04T10:00:00Z").unwrap();
+    let w = Window {
+        name: "gap".into(),
+        from: 150,
+        until: 180,
+        end_by: None,
+        days: [false, false, false, false, false, false, true],
+        at_once: 1,
+    };
+    let o = w.opening(&clock, clock.epoch()).unwrap();
+    assert!(o.open <= o.until, "{o:?}");
+}
+
+#[test]
+fn a_time_of_day_is_two_digits_each() {
+    use crate::queue::window::time_of_day;
+    assert_eq!(time_of_day("08:30"), Some(510));
+    for bad in ["+1:30", "8:30", "08:3", "-1:30", "08:+3", "24:00", "08:60"] {
+        assert_eq!(time_of_day(bad), None, "{bad}");
+    }
+}

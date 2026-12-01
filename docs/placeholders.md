@@ -15,6 +15,7 @@ braces are optional: `{{ now }}` is `{{now}}`.
 | `{{ends K}}` | now plus that estimate | as `estimate` |
 | `{{due K}}` | when a run of K going now should end (its start plus its estimate) | none is going, or its process is gone |
 | `{{queue start K}}` `{{queue end K}}` | when a run of K queued now would be expected to start and end, behind what runs and waits ([the queue](queue/README.md)) | no run of K to estimate by, or it would wait on something with no expected end (the load, free disk, a run with no estimate) |
+| `{{queue start #N}}` `{{queue end #N}}` | when the run held for later as #N would start and end, if its window opens on time ([held runs](queue/held.md)) | it is not held (cancelled, or a later lt's), its window is no longer set, it or a run before it in its window has no estimate, the plan leaves it for the window's next opening (it would start after `until`), or held runs are turned off |
 | `{{commit}}`, `{{commit REV}}` | a commit's time (`HEAD` where not given) | not a git repository, no such commit |
 | `{{file PATH}}` | a file's modification time (PATH relative to the stamped file) | no such file |
 

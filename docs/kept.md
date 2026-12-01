@@ -36,6 +36,8 @@ In your state, `~/.local/state/linear-time/projects/<name>-<hash>/` (or under
 | `issues/<tracker>/` | the copy (`lt issue path`): `raw/` (what the tracker returned), `items/` (the same as one shape for every tracker), the pages, the index, `archive/` (old items, compressed), the writes waiting to be sent, when you last brought it up to date |
 | `shims/` | the installed shims, the directory put on `PATH` (`lt shims path`) |
 | `runs/starts-<machine>-<YYYY-MM>.jsonl` | a line as each run starts, for `{{due}}` and runs in flight |
+| `held/<N>/` | a run held for later ([held runs](queue/held.md)): `run.json`, what it runs and why, written once; `events.jsonl`, a line each time its state changes (since 1.1). `run.json` keeps the command as it was given (a token on its command line included) and the values of the variables `[queue.held] env` names, readable by you alone; what lt prints of it is redacted |
+| `held/config.json` | the configuration the checkout's held runs were held under (`LINEAR_TIME_CONFIG`'s value as an absolute path, made from the working directory of the hold, or none), written when one is held and none is still held; a hold under another is refused (since 1.1) |
 
 In your cache, `~/.cache/linear-time/projects/<name>-<hash>/`: `model.json` and
 `neighbours*.bin`, the tree and the model, made again from the record.

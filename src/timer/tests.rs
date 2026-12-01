@@ -81,6 +81,7 @@ fn a_runs_first_line_ends_from_now() {
         explain: None,
         now: made,
         ends: made + 900.0,
+        borrowed: None,
     };
     let line = said(&clock, "ci", Some(&e));
     assert!(

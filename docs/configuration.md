@@ -268,7 +268,46 @@ A group is who a run is for: an agent, an editor, a person at a terminal.
 | `then` | `[queue]`'s | past it, `"run"` or `"fail"` |
 | `uses_queue` | none | `"NAME"`: its runs wait only in the queue `[queues.NAME]` describes |
 
+### `[queue.windows.NAME]`: when runs held for later start
+
+A window is the hours in which runs held for later (`lt queue hold`, [held runs](queue/held.md))
+are started, in the project's zone. `until` and `end_by` are each the first such time after
+`from`, so a window may cross midnight; it belongs to the day it opens on. Since lt 1.1.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `from` | (needed) | `"00:05"`: when it opens |
+| `until` | (needed) | `"08:30"`: no held run is started after this |
+| `end_by` | `until` | `"09:00"`: when its runs should all have ended; the plan warns where they would not |
+| `days` | every day | `["mon", "tue", "wed", "thu", "fri", "sat", "sun"]`: the days it opens on |
+| `at_once` | `1` | how many of its held runs go at once, at most 64 |
+
+### `[queue.held]`: runs held for later
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `enabled` | `true` | `false`: no run is held, `lt queue hold` and `held` say so, and no stamp says when one would start; `show` and `cancel` still work |
+| `env` | `[]` | `["CARGO_TARGET_DIR"]`: variables a held run keeps as they were when it was held (unset where they were unset), whatever the environment that later starts it has. Refused here: `PATH` (kept by lt itself, as held, the shims first) and lt's own `LINEAR_TIME_*` (of which a held run keeps `LINEAR_TIME_CONFIG` and `LINEAR_TIME_GROUP`, and no other) |
+
+What `env` names is written to disk as it is, in a file readable by you alone; so name no
+variable that holds a secret.
+
+**lt 1.0 refuses these keys.** It reads its configuration strictly, so a file that holds
+`[queue.windows.NAME]` or `[queue.held]` is refused whole by an `lt` older than 1.1, at every
+command, with a message like this:
+
+```text
+lt now: /path/to/linear-time.toml: TOML parse error at line 1, column 8
+  |
+1 | [queue.windows.night]
+  |        ^^^^^^^
+unknown field `windows`, expected one of `enabled`, `poll`, `max_wait`, `then`, `say`, `dir`, `age_step`, `group`, `classes`, `groups`
+```
+
+Where a project's file is read by people who may still have 1.0, put the windows in your own
+file (`~/.config/linear-time/config.toml`) until they have upgraded.
+
 ### `[queues.NAME]`
 
 A queue of its own, for a group that names it with `uses_queue`: it takes every key of
-`[queue]`, its classes and its groups included.
+`[queue]` and its classes. Groups, windows and held runs are `[queue]`'s alone.

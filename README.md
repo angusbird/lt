@@ -90,7 +90,7 @@ agent) is [Set up a project](https://github.com/birdbree/lt/blob/v1.0.0/docs/set
 | --- | --- | --- |
 | `now` | `lt now time` | The time now in the project's zone: `date`, `time`, `datetime` (the default) or `iso`. |
 | `run` | `lt run test -- cargo test` | Says how long it should take, runs the command, keeps how long it took. Its exit status is the command's. `--queue` waits its turn; see [the queue](https://github.com/birdbree/lt/blob/v1.0.0/docs/queue/README.md). |
-| `queue` | `lt queue` | What is running and waiting in each queue; `wait` blocks until a class could start, `leave` takes your tickets out. |
+| `queue` | `lt queue` | What is running and waiting in each queue; `wait` blocks until a class could start, `leave` takes your tickets out; `hold` keeps a run for a window later, `held` shows what is held with its plan, `show` and `cancel` one held run. |
 | `estimate` | `lt estimate test` | How long a run of `test` will take, and when it would end if started now. `-- <command>` estimates a call by its words; `--explain` says how the answer was made; `--json` and `--bare` are for scripts. |
 | `stats` | `lt stats` | Each kind's runs: how many, the median time, the shortest and longest, how far the estimates were off. |
 | `add` | `lt add deploy 42` | Keeps a run that was not timed (42 minutes, ending now). |

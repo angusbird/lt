@@ -60,8 +60,11 @@ required-features = ["issues"]
 [features]
 # Everything by default. Without `sql`, `lt issue sql` is left out (and DataFusion's long
 # build with it); without `github`, GitHub's adapter; without `issues` too, lt is the timer
-# and the stamps alone.
-default = ["issues", "github", "sql"]
+# and the stamps alone; without `held`, no run is held for later.
+default = ["issues", "github", "sql", "held"]
+# Runs held for later and started inside a window: `lt queue hold`, `held`, `show`, `cancel`.
+# No dependency of its own.
+held = []
 # The cache over any tracker: `lt issue`, the model, and the `files` adapter. Its one
 # dependency of its own is `zip`, for the archive of old items.
 issues = ["dep:zip"]

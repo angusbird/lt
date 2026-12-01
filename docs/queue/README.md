@@ -6,6 +6,7 @@ In this part, beside this page (asking for a turn, what the record keeps, a shim
 
 - [Groups, tiers and what a waiter says](groups.md)
 - [`auto`: starting beside a full class](auto.md)
+- [Runs held for later, and their windows](held.md)
 
 
 Several agents on one machine start builds and test runs without knowing of each other. Two

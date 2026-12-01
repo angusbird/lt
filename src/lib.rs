@@ -31,6 +31,8 @@ pub mod stamp;
 // The timer and its record.
 pub mod timer;
 // The queue and the shims.
+#[cfg(feature = "held")]
+pub mod held;
 pub mod queue;
 pub mod shims;
 // The issues: GitHub's adapter, and the copy over any tracker.

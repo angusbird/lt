@@ -43,6 +43,13 @@ a key in no row applies at once:
 | config | `{queue}.max_wait` | it is smaller than a farther level's, else the built-in | lets a waiting run go sooner than a farther level does |
 | config | `{queue}.then` | it is `"run"` | lets a run that has waited its longest go where a farther level fails it |
 | config | `{queue}.age_step` | it is smaller than a farther level's, else the built-in | lets a waiting run overtake others sooner than a farther level does |
+| config | `queue.windows.NAME.from` | it changes what a farther level set, of a `queue.windows.NAME` a farther level sets | changes when a farther level's window starts held runs, or how many at once |
+| config | `queue.windows.NAME.until` | it changes what a farther level set, of a `queue.windows.NAME` a farther level sets | changes when a farther level's window starts held runs, or how many at once |
+| config | `queue.windows.NAME.end_by` | it changes what a farther level set, of a `queue.windows.NAME` a farther level sets | changes when a farther level's window starts held runs, or how many at once |
+| config | `queue.windows.NAME.days` | it changes what a farther level set, of a `queue.windows.NAME` a farther level sets | changes when a farther level's window starts held runs, or how many at once |
+| config | `queue.windows.NAME.at_once` | it changes what a farther level set, of a `queue.windows.NAME` a farther level sets | changes when a farther level's window starts held runs, or how many at once |
+| config | `queue.held.enabled` | it is `true` | turns held runs back on where a farther level turned them off |
+| config | `queue.held.env` | always | writes the values of the variables it names to disk with each run held |
 | config | `queue.group` | it changes what a farther level set, of a `queue.groups` a farther level sets | puts runs in another group than a farther level does |
 | config | `{queue}.classes.NAME.kinds` | it changes what a farther level set, of a `{queue}.classes` a farther level sets | moves runs into or out of a farther level's class |
 | config | `{queue}.classes.NAME.calls` | it changes what a farther level set, of a `{queue}.classes` a farther level sets | moves runs into or out of a farther level's class |

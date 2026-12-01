@@ -390,6 +390,7 @@ impl Timer {
             }),
             now,
             ends: now + round3(a.minutes) * 60.0,
+            borrowed: None,
         })
     }
 

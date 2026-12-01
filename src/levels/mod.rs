@@ -273,6 +273,15 @@ pub fn above_top_said(start: &Path) -> Option<String> {
     ))
 }
 
+/// The file `LINEAR_TIME_CONFIG` names, as the walk reads it (`~/` taken as the home
+/// directory), made absolute from the working directory without following a link: how a record
+/// of it is kept and compared. None where it is unset or empty.
+pub fn named_config() -> Option<PathBuf> {
+    let v = std::env::var_os(ENV_CONFIG).filter(|v| !v.is_empty())?;
+    let p = expand(&v.to_string_lossy());
+    Some(normal(&std::path::absolute(&p).unwrap_or(p)))
+}
+
 fn expand(s: &str) -> PathBuf {
     match (s.strip_prefix("~/"), fsutil::home()) {
         (Some(rest), Some(home)) => home.join(rest),
