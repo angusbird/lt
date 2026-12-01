@@ -744,6 +744,10 @@ pub enum QueueCmd {
         /// Who asked for it (any name the project gives meaning to)
         #[arg(long, value_name = "NAME")]
         asker: Option<String>,
+        /// Notes for whoever starts or reads it later: the file is kept whole with it (UTF-8
+        /// text, at most 256 KiB), never changed after, and shown only by `lt queue notes N`
+        #[arg(long, value_name = "FILE")]
+        notes: Option<std::path::PathBuf>,
         /// A kind, as given to `lt run`
         kind: String,
         /// The command and its arguments, after `--`
@@ -812,6 +816,15 @@ pub enum QueueCmd {
         /// This checkout as a drain would see it now, as JSON: what the waiter asks
         #[arg(long, hide = true, conflicts_with_all = ["window", "wait", "print_unit"])]
         look: bool,
+    },
+    /// A held run's notes, whole, as they were given when it was held
+    Notes {
+        /// Its number (`3` or `#3`)
+        #[arg(required_unless_present = "template")]
+        id: Option<String>,
+        /// The project's template for notes (`[queue.held] notes_template`), to start from
+        #[arg(long, conflicts_with = "id")]
+        template: bool,
     },
     /// A held run's output, as its drain kept it
     Log {

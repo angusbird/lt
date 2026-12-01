@@ -28,6 +28,7 @@ pub mod awake;
 pub mod commands;
 pub mod doctor;
 pub mod drain;
+pub mod notes;
 pub mod plan;
 #[cfg(test)]
 mod tests;
@@ -75,6 +76,9 @@ pub struct Held {
     /// Each variable `[queue.held] env` named, as it was (None: unset).
     #[serde(default)]
     pub env: BTreeMap<String, Option<String>>,
+    /// The SHA-256 of its notes, where it was held with some (`notes.md` beside).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_sha: Option<String>,
 }
 
 /// The environment a held run runs with, over the one that starts it: each name with its value,
@@ -427,7 +431,7 @@ pub(super) fn run_dir(held: &Path, id: u64) -> Result<PathBuf> {
 
 /// Hold a run: its number taken, its `run.json` written, its first event appended. The
 /// number is the run's own (`run.id` is set here).
-pub fn add(state_dir: &Path, mut run: Held, by: Option<&str>) -> Result<Held> {
+pub fn add(state_dir: &Path, mut run: Held, by: Option<&str>, notes: Option<&str>) -> Result<Held> {
     let held = dir_in(state_dir);
     let mut id = numbers(&held).into_iter().max().unwrap_or(0) + 1;
     // Another writer may take the same number meanwhile: the one refused takes the next.
@@ -437,6 +441,10 @@ pub fn add(state_dir: &Path, mut run: Held, by: Option<&str>) -> Result<Held> {
     run.id = id;
     let dir = run_dir(&held, id)?;
     let text = serde_json::to_vec_pretty(&run).map_err(|e| Error(e.to_string()))?;
+    // Its notes first, so a run.json that names them is never without them.
+    if let Some(n) = notes {
+        fsutil::write_by_rename_mode(&dir.join("notes.md"), n.as_bytes(), 0o600)?;
+    }
     // The user's alone: it may hold values of the variables it keeps.
     fsutil::write_by_rename_mode(&dir.join("run.json"), &text, 0o600)?;
     event(state_dir, id, "held", run.added, by)?;
@@ -735,6 +743,7 @@ fn later(v: &serde_json::Value, id: u64, version: u32) -> Held {
         path: None,
         config: None,
         env: BTreeMap::new(),
+        notes_sha: text("notes_sha"),
     }
 }
 

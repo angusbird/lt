@@ -176,6 +176,22 @@ pub struct Queues {
     pub classes_held: Option<String>,
     /// `[queue.held] max_retries`: how many times an ended run may be held again.
     pub held_max_retries: u32,
+    /// `[queue.held] notes`: whether a hold takes notes, and must.
+    pub held_notes: NotesAsked,
+    /// `[queue.held] notes_headings`: the headings a hold's notes must hold, each with text.
+    pub held_notes_headings: Vec<String>,
+    /// `[queue.held] notes_template`: a file inside the project, relative to its root.
+    pub held_notes_template: Option<String>,
+}
+
+/// `[queue.held] notes`: whether `lt queue hold` takes `--notes`, and must.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NotesAsked {
+    /// `--notes` refused.
+    None,
+    #[default]
+    Optional,
+    Required,
 }
 
 /// The group a run is in: the flag's or its shim's, else `LINEAR_TIME_GROUP`, else the

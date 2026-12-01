@@ -374,11 +374,12 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                         | QueueCmd::Cancel { .. }
                         | QueueCmd::Retry { .. }
                         | QueueCmd::Drain { .. }
+                        | QueueCmd::Notes { .. }
                         | QueueCmd::Log { .. }
                 )
             {
                 crate::bail!(
-                    "--queue NAME is no word of hold, held, show, cancel, retry, drain or log: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
+                    "--queue NAME is no word of hold, held, show, notes, cancel, retry, drain or log: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
                 );
             }
             // The waiter and its unit read no configuration: each checkout is asked by a reader.
@@ -442,6 +443,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     window,
                     for_,
                     asker,
+                    notes,
                     kind,
                     command,
                 } => {
@@ -450,6 +452,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                         window: window.as_deref(),
                         for_: &for_,
                         asker: asker.as_deref(),
+                        notes: notes.as_deref(),
                         kind: &kind,
                         argv: &command,
                     };
@@ -502,6 +505,11 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     return crate::held::drain::cmd_drain(&c, window.as_deref());
                 }
                 #[cfg(feature = "held")]
+                QueueCmd::Notes { id, template } => {
+                    let c = config::load(true)?;
+                    crate::held::commands::cmd_notes(&c, id.as_deref(), template)?;
+                }
+                #[cfg(feature = "held")]
                 QueueCmd::Log { id } => {
                     let c = config::load(true)?;
                     crate::held::drain::cmd_log(&c, &id)?;
@@ -513,6 +521,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                 | QueueCmd::Cancel { .. }
                 | QueueCmd::Retry { .. }
                 | QueueCmd::Drain { .. }
+                | QueueCmd::Notes { .. }
                 | QueueCmd::Log { .. } => crate::bail!("{}", args::NO_HELD),
             }
         }

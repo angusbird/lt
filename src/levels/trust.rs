@@ -168,6 +168,7 @@ pub const CLASSES: &str =
     "sets a class of the queue: which runs wait together, and how many go at once";
 const MOVES_WINDOW: &str =
     "changes when a farther level's window starts held runs, or how many at once";
+const NOTES_ASKED: &str = "changes what a farther level asks of a held run's notes";
 
 /// A configuration file's keys (`linear-time.toml`).
 pub const CONFIG: &[Rule] = &[
@@ -427,6 +428,15 @@ pub const CONFIG: &[Rule] = &[
     )
     .unit(Number)
     .default(|| Lit::Num(1.0)),
+    // A project may ask for notes and their shape at once; it cannot change what a farther
+    // level asked (loosen it, or tighten it) until allowed.
+    rule("queue.held.notes", Changed, NOTES_ASKED),
+    rule("queue.held.notes_headings", Changed, NOTES_ASKED),
+    rule(
+        "queue.held.notes_template",
+        Outside,
+        "names a template for notes outside the project",
+    ),
     rule(
         "queue.group",
         Changed,

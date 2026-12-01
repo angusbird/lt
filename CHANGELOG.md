@@ -61,6 +61,11 @@ keeps are what a version number promises.
   the run's starter and ends by itself with it. A run says whether it is kept awake, and why
   not. It waits for `lt allow` where a project's file sets it, and `lt doctor` warns where no
   keeper is to be had or it is refused.
+- **Notes with a held run:** `lt queue hold --notes FILE` keeps the file whole with the run
+  (UTF-8, at most 256 KiB, readable by you alone, never changed after), `lt queue notes N`
+  prints them, `lt queue show N` says they are kept, and the record keeps only their SHA-256
+  (`notes_sha`). `[queue.held] notes`, `notes_headings` and `notes_template` let a project ask
+  for notes and their shape; a hold that does not meet them is refused, naming what is missing.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

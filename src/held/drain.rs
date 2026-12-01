@@ -437,6 +437,9 @@ fn record_words(c: &Config, e: &Entry, now: f64) -> Map<String, Value> {
         "for".into(),
         json!(crate::timer::log::redact_words(&run.for_, &c.log.redact)),
     );
+    if let Some(sha) = &run.notes_sha {
+        held.insert("notes_sha".into(), json!(sha));
+    }
     held
 }
 

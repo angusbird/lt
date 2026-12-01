@@ -10,6 +10,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::queue::window::Window;
 use crate::timer::Timer;
+use std::path::Path;
 
 /// The window a run is held for: the one named, else the one there is.
 pub fn window<'a>(c: &'a Config, asked: Option<&str>) -> Result<&'a Window> {
@@ -91,6 +92,7 @@ fn shown_json(c: &Config, e: &Entry) -> serde_json::Value {
         "path": kept(r.path.is_some()),
         "config": kept(r.config.is_some()),
         "env": r.env.iter().map(|(k, v)| (k.clone(), kept(v.is_some()))).collect::<std::collections::BTreeMap<_, _>>(),
+        "notes_sha": r.notes_sha,
         "state": e.state,
         "events": e.events.iter().map(|ev| serde_json::json!({
             "event": ev.event, "t": ev.t, "by": ev.by.as_deref().map(|b| words(c, b)),
@@ -103,8 +105,40 @@ pub struct Hold<'a> {
     pub window: Option<&'a str>,
     pub for_: &'a str,
     pub asker: Option<&'a str>,
+    /// The file of notes given, kept whole with it.
+    pub notes: Option<&'a Path>,
     pub kind: &'a str,
     pub argv: &'a [String],
+}
+
+/// `lt queue notes N` (a held run's notes, whole) or `--template` (the project's template).
+pub fn cmd_notes(c: &Config, id: Option<&str>, template: bool) -> Result<()> {
+    let text = if template {
+        super::notes::template(c)?
+    } else {
+        let Some(id) = id else {
+            bail!("give the run's number (`lt queue notes 3`), or --template");
+        };
+        let e = entry(c, id)?;
+        let Some(sha) = &e.run.notes_sha else {
+            bail!("{} has no notes: it was held with none", e.tag());
+        };
+        let Some(text) = super::notes::kept(&c.state_dir, e.run.id)? else {
+            bail!(
+                "{}'s notes are gone: notes.md is no longer in its directory",
+                e.tag()
+            );
+        };
+        if crate::fsutil::sha256_hex(text.as_bytes()) != *sha {
+            eprintln!(
+                "lt: {}'s notes have changed since it was held (they are not what its notes_sha records)",
+                e.tag()
+            );
+        }
+        text
+    };
+    print!("{text}");
+    Ok(())
 }
 
 /// `lt queue hold`: the run held, its number said, and the window's plan.
@@ -117,6 +151,8 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
         bail!("--for says what the run is for, for whoever reads it later: it is needed");
     }
     let w = window(c, h.window)?;
+    let notes = h.notes.map(super::notes::read_given).transpose()?;
+    super::notes::check(c, notes.as_ref())?;
     let clock = c.clock()?;
     let cwd = std::env::current_dir().map_err(|e| Error(format!("the working directory: {e}")))?;
     let root = crate::state::real_root(&c.root);
@@ -172,8 +208,10 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             path: var("PATH")?,
             config,
             env,
+            notes_sha: notes.as_ref().map(|n| n.sha.clone()),
         },
         h.asker,
+        notes.as_ref().map(|n| n.text.as_str()),
     )?;
     drop(lock);
     // A project's `env` not yet allowed kept nothing: said each time, or the run starts hours
@@ -356,6 +394,16 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     }))
     .collect();
     println!("  environment kept: {}", kept.join(", "));
+    if let Some(sha) = &r.notes_sha {
+        match super::notes::kept(&c.state_dir, r.id)? {
+            Some(n) => println!(
+                "  notes: {} (`lt queue notes {}`)",
+                super::notes::summary(&n, sha),
+                r.id
+            ),
+            None => println!("  notes: gone (notes.md is no longer in its directory)"),
+        }
+    }
     if e.state == State::SetAside {
         let by = e
             .events

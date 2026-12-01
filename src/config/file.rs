@@ -57,6 +57,21 @@ pub(super) struct HeldT {
     pub(super) enabled: Option<bool>,
     pub(super) env: Option<Vec<String>>,
     pub(super) max_retries: Option<i64>,
+    pub(super) notes: Option<String>,
+    pub(super) notes_headings: Option<Vec<String>>,
+    pub(super) notes_template: Option<String>,
+}
+
+impl HeldT {
+    /// Whether any key of it is set (a named queue sets none).
+    pub(super) fn is_set(&self) -> bool {
+        self.enabled.is_some()
+            || self.env.is_some()
+            || self.max_retries.is_some()
+            || self.notes.is_some()
+            || self.notes_headings.is_some()
+            || self.notes_template.is_some()
+    }
 }
 
 #[derive(Deserialize, Default)]

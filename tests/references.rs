@@ -46,6 +46,10 @@ const NOT_OURS: &[(&str, &str)] = &[
         "drain-wait.lock",
         "the lock of `lt queue drain --wait`, which lt makes in the user's state",
     ),
+    (
+        "notes.md",
+        "a held run's notes, which lt keeps in the run's directory in the user's state (and the file `lt stamp` fills in the README's example)",
+    ),
 ];
 
 /// Made-up names in one file's examples: the file, the name, and why.
@@ -59,11 +63,6 @@ const EXAMPLES: &[(&str, &str, &str)] = &[
         "CONTRIBUTING.md",
         "x.rs",
         "a made-up module's file, in the layout's rule",
-    ),
-    (
-        "README.md",
-        "notes.md",
-        "the file `lt stamp` fills in the table's example",
     ),
     (
         "docs/placeholders.md",
@@ -265,9 +264,9 @@ fn the_reference_check_reads_comments_and_prose_alone() {
     .collect();
     let mut used = BTreeSet::new();
     let rs =
-        "let s = \"gone.rs\"; // see a/b.rs and gone.md\n/// `lib.rs`, then notes.md\nfn f() {}\n";
+        "let s = \"gone.rs\"; // see a/b.rs and gone.md\n/// `lib.rs`, then plan.md\nfn f() {}\n";
     let got = faults("src/x.rs", &read_parts("src/x.rs", rs), &have, &mut used);
-    assert_eq!(got, vec!["src/x.rs:1: gone.md", "src/x.rs:2: notes.md"]);
+    assert_eq!(got, vec!["src/x.rs:1: gone.md", "src/x.rs:2: plan.md"]);
     let md = format!(
         "# T\n[up](../README.md) and `t.rs`\n```\nmissing.md\n```\n[x]({}docs/x.md), lost.md, [g]({}docs/gone.md)\n",
         absolute(),

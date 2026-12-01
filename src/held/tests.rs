@@ -25,6 +25,7 @@ fn entry(id: u64, kind: &str) -> Entry {
             path: Some("/usr/bin:/bin".into()),
             config: None,
             env: std::collections::BTreeMap::new(),
+            notes_sha: None,
         },
         state: State::Held,
         events: vec![Event {
@@ -194,7 +195,7 @@ fn a_number_taken_by_another_is_passed_for_the_next() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path();
     std::fs::create_dir_all(state.join("held/2")).unwrap();
-    let run = super::add(state, entry(0, "ci").run, None).unwrap();
+    let run = super::add(state, entry(0, "ci").run, None, None).unwrap();
     assert_eq!(run.id, 3);
     assert!(state.join("held/3/run.json").is_file());
     assert_eq!(std::fs::read_dir(state.join("held/2")).unwrap().count(), 0);

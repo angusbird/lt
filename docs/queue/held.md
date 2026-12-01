@@ -64,6 +64,26 @@ either (an argument the shell expanded from one, `-H "token: $T"`, is kept as ex
 `--json`), and of what it is for and who asked, is redacted as the record of runs is
 (`[timer.log.redact]`).
 
+**Notes** (`--notes FILE`) are a document of your own for whoever starts or reads the run later:
+the file is copied whole into the held run (`notes.md`, readable by you alone; UTF-8 text, at
+most 256 KiB), and cannot be changed after: cancel and hold again. A retry keeps them. `lt queue
+notes N` prints them whole; `lt queue show N` says only that they are kept and their length in
+lines. Both compare them with their SHA-256: notes changed since they were held are still
+printed, and said to have changed; notes gone are said gone. They are **never redacted**, unlike what the run is for: they are shown
+only to someone who asks for that run's notes. What goes out of them is their SHA-256
+(`notes_sha` on the run's lines in the record, and in `show --json`), never their text.
+
+A project may ask for notes, and for their shape, under `[queue.held]`
+([configuration](../configuration.md)): `notes = "required"` (or `"none"`, which refuses
+`--notes`), `notes_headings` (headings the notes must hold, each as a line `# TEXT` or `## TEXT`
+with text under it), and `notes_template` (a file inside the project that `lt queue notes
+--template` prints; read as notes are, at most 256 KiB of UTF-8). A line inside a fenced code
+block is no heading, in the notes or the template. A hold refuses, naming what is missing: a heading asked for and absent, one
+with nothing under it, or a section of the template left as the template has it. lt reads no
+meaning into the text beyond that. A project's file not yet allowed may ask for notes where your
+own levels ask nothing; where it would change what they ask, it waits for `lt allow`
+([trust](../trust.md)).
+
 ## The plan
 
 `lt queue held` prints each window's plan: its held runs in the order they were held, `at_once`
