@@ -96,7 +96,8 @@ What is kept in it, and what of it to commit, is [what is kept](kept.md).
 | `max` | `"4 h"` | the longest `lt await` sleeps on a run, whatever it waits for (`--max`); a longer one from a project's file waits for `lt allow` |
 | `past` | none | how far past a run's estimate `lt await` goes on before waking: a duration or a share of the estimate (`"20%"`) (`--past`); from a project's file, any waits for `lt allow` |
 
-See [waiting on a run](await.md).
+See [waiting on a run](await.md). Since lt 1.1; lt 1.0 refuses a file that holds the table
+([read by lt 1.0](#read-by-lt-10)).
 
 ### `[timer]`
 
@@ -268,7 +269,7 @@ across every project of yours on the machine.
 | `policy` | `"plain"` | `"auto"`: a run starts beside a full class where the record says it ends sooner and slows no running run past `max_slowdown` ([auto](queue/auto.md)) |
 | `max_slowdown` | `0.25` | with `auto`, a share of a running run's estimate |
 | `background` | `false` | `true`: its runs go at the background's priority, yielding to the rest, their history kept apart; `lt run --no-background` overrides it |
-| `defer` | none | `"WINDOW"`, a window that is set: a run of the class started outside it is held for it in place of running, and exits 77; inside it, it runs as any run. `lt run --now` and a shim's `defer = false` run it at once ([deferred by its class](queue/held.md#deferred-by-its-class)). `[queue]`'s classes alone. A deferred run holds no notes, whatever `[queue.held] notes` says |
+| `defer` | none | `"WINDOW"`, a window that is set: a run of the class started outside it is held for it in place of running, and exits 77; inside it, it runs as any run. `lt run --now` and a shim's `defer = false` run it at once ([deferred by its class](queue/held.md#deferred-by-its-class)). `[queue]`'s classes alone. A deferred run holds no notes, whatever `[queue.held] notes` says. Since lt 1.1; lt 1.0 refuses a file that holds it ([read by lt 1.0](#read-by-lt-10)) |
 
 ### `[queue.groups.NAME]`
 
@@ -314,22 +315,42 @@ are started, in the project's zone. `until` and `end_by` are each the first such
 What `env` names is written to disk as it is, in a file readable by you alone; so name no
 variable that holds a secret.
 
-**lt 1.0 refuses these keys.** It reads its configuration strictly, so a file that holds
-`[queue.windows.NAME]` or `[queue.held]` is refused whole by an `lt` older than 1.1, at every
-command, with a message like this:
-
-```text
-lt now: /path/to/linear-time.toml: TOML parse error at line 1, column 8
-  |
-1 | [queue.windows.night]
-  |        ^^^^^^^
-unknown field `windows`, expected one of `enabled`, `poll`, `max_wait`, `then`, `say`, `dir`, `age_step`, `group`, `classes`, `groups`
-```
-
-Where a project's file is read by people who may still have 1.0, put the windows in your own
-file (`~/.config/linear-time/config.toml`) until they have upgraded.
+lt 1.0 refuses a file that holds `[queue.windows.NAME]` or `[queue.held]`: see [read by lt
+1.0](#read-by-lt-10).
 
 ### `[queues.NAME]`
 
 A queue of its own, for a group that names it with `uses_queue`: it takes every key of
 `[queue]` and its classes. Groups, windows and held runs are `[queue]`'s alone.
+
+## Read by lt 1.0
+
+lt reads its configuration strictly: a key it does not know is an error, never passed over. So
+lt 1.0 refuses a file that holds any key added in 1.1, whole, at every command (exit 2), naming
+the file and the line:
+
+- `[queue.windows.NAME]` or `[queue.held]`:
+
+  ```text
+  lt now: /path/to/linear-time.toml: TOML parse error at line 1, column 8
+    |
+  1 | [queue.windows.night]
+    |        ^^^^^^^
+  unknown field `windows`, expected one of `enabled`, `poll`, `max_wait`, `then`, `say`, `dir`, `age_step`, `group`, `classes`, `groups`
+  ```
+
+  (or ``unknown field `held` `` with the same list);
+- `[await]`: ``unknown field `await`, expected one of `root`, `time`, `data`, `timer`,
+  `issues`, `trackers`, `queue`, `queues` ``;
+- a class's `defer` (`[queue.classes.NAME] defer`): ``unknown field `defer`, expected one of
+  `when`, `kinds`, `calls`, `at_once`, `load_under`, `free_disk`, `beside`, `max_wait`, `then`,
+  `policy`, `max_slowdown`, `background` ``. A project's class may name a window your own file
+  sets: the project's file is refused all the same.
+
+A shim's `defer = false` (`lt shims add --no-defer`) is refused by lt 1.0 in its shims file
+alone: `lt shims` fails on that file (``unknown field `defer`, expected one of `group`, `runs`,
+...``), `lt doctor` fails `config.parse`, and the shims that file defines run untimed; other
+commands go on.
+
+Where a project's files are read by people who may still have 1.0, put these keys in your own
+files (`~/.config/linear-time/config.toml`, and your own shims) until they have upgraded.

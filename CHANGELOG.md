@@ -8,6 +8,87 @@ keeps are what a version number promises.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-02
+
+### What 1.1 refuses or holds back that 1.0 let pass
+
+Read this before upgrading, and before sharing a configuration with someone on 1.0.
+
+- **A project's queue classes wait for `lt allow`.** 1.0 applied a class from a project's file
+  you had not allowed wherever your own levels set no class; 1.1 classes no run by it until you
+  allow the file, and says so (in `lt queue`, and on standard error at the first run that
+  queues meanwhile). Keep them with `lt allow`, or put the classes in your own file. See
+  Changed.
+- **Four kinds of malformed value are refused when the file is read.** 1.0 judged them only once
+  they applied, so it ran with a file holding one, and refused it the day it applied. 1.1 refuses
+  the file at once, at every command that reads it, and `lt allow` refuses it too:
+  - a key held back from a file not yet allowed (a tracker's `repo`, `kind`, `mark` or `refuse`,
+    `retry.factor` below 1, a `[timer.log.redact]` pattern, `[timer.model] share`):
+    `lt now: /path/to/linear-time.toml: [timer.model] share is "none" or "user", not "lots"`;
+  - any key of a tracker whose `repo` or `dir` is held back (1.0 dropped such a tracker
+    unread): `... [trackers.main] kind is "github" or "files", not "nonesuch"`;
+  - a key under `[issues.requests]` or `[issues.archive]` with no tracker set:
+    `... [issues]: [requests] min_interval = "soon": a number and a unit ("250 ms", "2 s",
+    "1 min")`;
+  - a shim's `max_wait` (1.0 said it only when that shim was called), by `lt shims` and
+    `lt allow`: `lt allow: not allowed: /path/to/linear-time.shims.toml: the shim
+    cargo: max_wait = "soon": a number and a unit ("30 min")`.
+
+  See Changed.
+
+What lt 1.0 does on meeting 1.1's files, where you go back to it or share a project with someone
+who has not upgraded:
+
+- **A configuration that uses 1.1's keys is refused whole by 1.0**, at every command (exit 2),
+  naming the file and the line, for `[queue.windows.NAME]` or `[queue.held]`:
+
+  ```text
+  unknown field `windows`, expected one of `enabled`, `poll`, `max_wait`, `then`, `say`, `dir`, `age_step`, `group`, `classes`, `groups`
+  ```
+
+  (or ``unknown field `held` `` with the same list); for `[await]`:
+
+  ```text
+  unknown field `await`, expected one of `root`, `time`, `data`, `timer`, `issues`, `trackers`, `queue`, `queues`
+  ```
+
+  and for a class's `defer` (a project's class may name a window your own file sets: the
+  project's file is refused all the same):
+
+  ```text
+  unknown field `defer`, expected one of `when`, `kinds`, `calls`, `at_once`, `load_under`, `free_disk`, `beside`, `max_wait`, `then`, `policy`, `max_slowdown`, `background`
+  ```
+
+  Upgrade, or put these keys in your own file (`~/.config/linear-time/config.toml`) until
+  everyone who reads the project's file has 1.1. See docs/configuration.md, "Read by lt 1.0".
+- **A shim's `defer = false`** (`lt shims add --no-defer`) is refused by 1.0 in its shims file
+  alone: every `lt shims` command fails on that file (``unknown field `defer`, expected one of
+  `group`, `runs`, ...``), `lt doctor` fails `config.parse`, and the shims that file defines run
+  untimed. Other commands go on.
+- **A unit from `lt queue drain --print-unit`** runs lt by its full path. Where that path holds
+  1.0, it exits 2 at once (``unrecognized subcommand 'drain'``), and launchd or systemd starts
+  it again about every 10 seconds, adding the line to `drain-wait.log`, which 1.0 never cuts.
+  Remove the unit before going back to 1.0. On macOS:
+
+  ```sh
+  launchctl bootout gui/$(id -u)/linear-time.drain-wait
+  rm ~/Library/LaunchAgents/linear-time.drain-wait.plist
+  ```
+
+  On Linux:
+
+  ```sh
+  systemctl --user disable --now linear-time-drain-wait.service
+  rm ~/.config/systemd/user/linear-time-drain-wait.service
+  ```
+
+- **What 1.1 keeps in your state and the record, 1.0 reads without fault and passes over in
+  silence:** the new fields on the record's lines and on the queue's tickets, the `end` line kept
+  for every run (read as its own: it closes the run's start), the `left` lines, and `held/`.
+  1.0 never starts a held run and never names one (`lt queue`, `lt doctor` and `lt state list`
+  say nothing of them), and its `lt state remove` removes a state holding held runs without
+  1.1's refusal. A 1.1 `lt` finds them as it left them.
+
 ### Added
 
 - **Runs held for later** (the `held` feature, on by default): `[queue.windows.NAME]` sets the
@@ -21,7 +102,10 @@ keeps are what a version number promises.
   turns holding off; `[queue.held] env` names the variables a held run keeps as they were when
   it was held, beside the three it always keeps: `PATH`, `LINEAR_TIME_CONFIG` and the group.
   Held runs are kept in your state for the checkout (`held/N/`), readable by you alone, under
-  the one configuration they were held under; a later lt's held runs are left alone.
+  the one configuration they were held under; a later lt's held runs are left alone. `lt state
+  list` counts each state's held runs, `lt state adopt` and `lt doctor`'s check of a state left
+  behind count them too, and `lt state remove` refuses a state holding runs never started
+  without `--force`.
 - **Draining a window by hand:** `lt queue drain [--window W]` starts the window's held runs in
   their order, `at_once` at a time, each through the queue as `lt run --queue` starts one,
   their output kept for `lt queue log N`; one drain a window and one starter a run (a claim,
@@ -32,19 +116,21 @@ keeps are what a version number promises.
   drain reads a window only from your own levels and from files you allowed, and refuses where
   a project file allowed has changed since. `lt queue cancel N --force` sets aside a later
   lt's run. A run that leaves the queue without running (`lt queue leave`, or `max_wait` with
-  `then = "fail"`) keeps a `left` line in the record; a held run's lines keep its number,
-  window, how long it was held and what it is for.
+  `then = "fail"`) keeps a `left` line in the start lines; a held run's line in the record keeps
+  its number, window, how long it was held and what it is for.
 - **After a held run:** `lt queue retry N [--by NAME]` holds a run that ended (or was stopped)
   again for its window's next drain, at most `[queue.held] max_retries` times (1 unless set, 0
-  to 10; a larger value from a file not allowed waits for `lt allow`), checked as a hold is, and
-  refused while its last start is not over; `lt queue cancel N --running [--by NAME]` stops a
+  to 10; from a file not allowed, a value larger than a farther level's waits for `lt allow`),
+  checked as a hold is, and refused while its last start is not over; `lt queue cancel N
+  --running [--by NAME]` stops a
   held run that is going as a stop of `lt run` stops one, signals no process group but the one
   its current start recorded, says it stopped only once nothing of it runs, and keeps who
   stopped it; `lt queue held --remove-half N` removes a half-written run's directory. Each
   start of a held run is numbered, and a late line of an earlier start never changes the state
   of the one going. `lt doctor` says which runs are held for a window, when a window passed
-  with runs held and no drain, which runs are half written or left for good, and when a run
-  ended while processes of its command still run (reported, never killed).
+  with runs held and no drain, and which runs are half written or left for good. `lt doctor`
+  also says when any run, held or not, that ended in the last day left processes of its command
+  running (reported, never killed).
 - **Drains started by themselves:** `lt queue drain --wait` goes on waiting, one a user, and
   starts each checkout's drain as its window opens, whatever is held meanwhile. It asks each
   checkout with runs held by a short reader in its root, under the configuration its runs were
@@ -63,8 +149,9 @@ keeps are what a version number promises.
   keeper is to be had or it is refused.
 - **Notes with a held run:** `lt queue hold --notes FILE` keeps the file whole with the run
   (UTF-8, at most 256 KiB, readable by you alone, never changed after), `lt queue notes N`
-  prints them, `lt queue show N` says they are kept, and the record keeps only their SHA-256
-  (`notes_sha`). `[queue.held] notes`, `notes_headings` and `notes_template` let a project ask
+  prints them (`lt queue notes --template` the project's template), `lt queue show N` says
+  they are kept, and the record keeps only their SHA-256 (`notes_sha`). `[queue.held] notes`,
+  `notes_headings` and `notes_template` let a project ask
   for notes and their shape; a hold that does not meet them is refused, naming what is missing.
 - **Runs deferred by their class:** `[queue.classes.NAME] defer = "WINDOW"` holds a run of the
   class started outside that window (by `lt run` or a shim) for it, in place of running it: it
@@ -82,24 +169,14 @@ keeps are what a version number promises.
   ack N` marks one read until a retry of it is over, and `lt queue summary [--window W] [--on
   DATE]` gives one opening's account: each run started in it, what was left and why, and what
   is still held. Who asks is `--asker`, else `LINEAR_TIME_ASKER`, which `hold` and a deferral
-  keep too. A held run's start keeps the estimate it was made with on its `running` line.
+  keep too; an asker may not begin with `-`. A held run's start keeps the estimate it was made
+  with on its `running` line.
 - **A hook at a held run's end:** `[queue.held] on_end = ["PROGRAM", "ARG", ...]` runs once
   after each attempt of a held run ends (ended, stopped, lost, or left for good), with `{id}`,
   `{asker}`, `{exit}`, `{state}` and `{report}` filled in its arguments as text, never through a
   shell and never as an argument that begins with `-`; in the checkout's root, at most a minute,
   its words in `hook.log` and its exit said by `show`. It changes nothing of the run, waits for
-  `lt allow` from a project's file, and is never run for a run started from a hook. An asker
-  may no longer begin with `-`.
-- **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
-  configuration strictly, so at every command it stops, naming the file and the line, with:
-
-  ```text
-  unknown field `windows`, expected one of `enabled`, `poll`, `max_wait`, `then`, `say`, `dir`, `age_step`, `group`, `classes`, `groups`
-  ```
-
-  (or ``unknown field `held` `` with the same list). Its cause is a `[queue.windows.NAME]` or
-  `[queue.held]` table that 1.0 does not know. Upgrade, or put the windows in your own file
-  (`~/.config/linear-time/config.toml`) until everyone who reads the project's file has 1.1.
+  `lt allow` from a project's file, and is never run for a run started from a hook.
 - **Waiting on a run:** `lt await [RUN...]` sleeps until a run ends, reaches its estimate (the
   default, waking as soon as the run ends where that comes first) or starts (`--until ended`,
   `estimate`, `started`), and says why it woke in one line (`--json` for an object) and by its
@@ -120,7 +197,7 @@ keeps are what a version number promises.
   it waits its turn) now ends `(run ID)`, `lt queue` shows `run ID` beside each run, and its
   ticket keeps `run` and `root` (the checkout's real path), in `lt queue --json` too. The start
   lines keep an `end` line for every run (with its `exit` and `t1`), and a `left` line keeps the
-  run's `id`. An `[await]` table is refused by lt 1.0, as `[queue.windows]` is above.
+  run's `id`.
 
 ### Changed
 
@@ -138,9 +215,7 @@ keeps are what a version number promises.
   with the rest; a `--queue=NAME` naming such a class says it waits for `lt allow`. A class's
   `background` waits with the rest of its class; a shim's own `background` and `lt run
   --background` are unchanged. To keep a project's classes: `lt allow` (after reading the
-  file), or put the classes in your own file (`~/.config/linear-time/config.toml`). A class's
-  keys are checked in each file as it is read, held back or not, so a file with a broken class
-  is refused before it is allowed.
+  file), or put the classes in your own file (`~/.config/linear-time/config.toml`).
 - **Every key is checked as its file is read, and `lt allow` accepts no file a later command
   refuses.** A value's shape (a word of its set, a number in its range, a duration, size, time
   of day or pattern, a name's or a path's form) is checked in each file wherever it is read,
@@ -149,14 +224,10 @@ keeps are what a version number promises.
   refuse it for what the file says (a name one key gives another included) or for where a path
   it names leads at that moment (a notes template that is a link out of the project); a path
   not there yet is said in a line, and allowed. What is on disk may change after, and the
-  command that reads it says so then. 1.0 judged some values only once they
-  applied, so a file 1.0 ran with is now refused at once where it holds one of these, malformed:
-  a key held back from a file not yet allowed (a tracker's `repo`, `kind`, `mark` or `refuse`,
-  `retry.factor` below 1, a `[timer.log.redact]` pattern, `[timer.model] share`), or any key of
-  a tracker whose `repo` or `dir` is held back; a key under `[issues.requests]` or
-  `[issues.archive]` with no tracker set; a shim's `max_wait` (1.0 said it only when that shim
-  was called). Each would have been refused the day it applied. `lt allow` no longer allows a
-  shims file that does not read.
+  command that reads it says so then. 1.0 judged some values only once they applied, so a file
+  1.0 ran with may now be refused at once: the four kinds, with what lt says, are under "What 1.1
+  refuses or holds back that 1.0 let pass" above. `lt allow` no longer allows a shims file that
+  does not read.
 
 ### Fixed
 
@@ -203,5 +274,6 @@ The first release.
   `lt allow`; `lt config` and `lt config --for` say what is in force and why; `lt doctor`
   says what is wrong and how to mend it.
 
-[Unreleased]: https://github.com/birdbree/lt/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/birdbree/lt/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/birdbree/lt/releases/tag/v1.1.0
 [1.0.0]: https://github.com/birdbree/lt/releases/tag/v1.0.0

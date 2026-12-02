@@ -19,7 +19,7 @@ warn  shims.path: make: no shim of that name on PATH (lt shims install; lt shims
       mend: lt shims install, and evaluate what `lt shims env` prints, which puts the shims first on PATH (then `hash -r`, or a new shell)
 ...
 ok    tracker.waiting: nothing is waiting to be sent
-ok    build.version: lt 1.0.0, with issues, github, sql
+ok    build.version: lt 1.1.0, with issues, github, sql
 0 problems, 1 warning.  `lt doctor --explain ID` says more about one; `--all` adds the slower checks.
 ```
 

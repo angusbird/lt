@@ -80,7 +80,7 @@ lt estimate test               # how long the next will take
 ```
 
 The whole set-up (the zone, the shims, a tracker, what to commit and what to tell your
-agent) is [Set up a project](https://github.com/birdbree/lt/blob/v1.0.0/docs/setup.md).
+agent) is [Set up a project](https://github.com/birdbree/lt/blob/v1.1.0/docs/setup.md).
 
 ## The commands
 
@@ -89,23 +89,23 @@ agent) is [Set up a project](https://github.com/birdbree/lt/blob/v1.0.0/docs/set
 | Command | Example | What it does |
 | --- | --- | --- |
 | `now` | `lt now time` | The time now in the project's zone: `date`, `time`, `datetime` (the default) or `iso`. |
-| `run` | `lt run test -- cargo test` | Says how long it should take, runs the command, keeps how long it took. Its exit status is the command's. `--queue` waits its turn; see [the queue](https://github.com/birdbree/lt/blob/v1.0.0/docs/queue/README.md). |
+| `run` | `lt run test -- cargo test` | Says how long it should take, runs the command, keeps how long it took. Its exit status is the command's. `--queue` waits its turn; see [the queue](https://github.com/birdbree/lt/blob/v1.1.0/docs/queue/README.md). |
 | `queue` | `lt queue` | What is running and waiting in each queue; `wait` blocks until a class could start, `leave` takes your tickets out; `hold` keeps a run for a window later, `held` shows what is held with its plan, `show` and `cancel` one held run. |
-| `await` | `lt await ci` | Sleeps until a run ends, reaches its estimate (`--until`), or starts, and says why it woke, in a line and by its exit; see [waiting on a run](https://github.com/birdbree/lt/blob/v1.0.0/docs/await.md). |
+| `await` | `lt await ci` | Sleeps until a run ends, reaches its estimate (`--until`), or starts, and says why it woke, in a line and by its exit; see [waiting on a run](https://github.com/birdbree/lt/blob/v1.1.0/docs/await.md). |
 | `estimate` | `lt estimate test` | How long a run of `test` will take, and when it would end if started now. `-- <command>` estimates a call by its words; `--explain` says how the answer was made; `--json` and `--bare` are for scripts. |
 | `stats` | `lt stats` | Each kind's runs: how many, the median time, the shortest and longest, how far the estimates were off. |
 | `add` | `lt add deploy 42` | Keeps a run that was not timed (42 minutes, ending now). |
 | `backtest` | `lt backtest` | How far the estimates would have been off on the runs already kept. |
-| `rebuild` | `lt rebuild` | Rebuilds the estimates' prefix tree (see [estimates](https://github.com/birdbree/lt/blob/v1.0.0/docs/estimates.md)) from every run kept. |
+| `rebuild` | `lt rebuild` | Rebuilds the estimates' prefix tree (see [estimates](https://github.com/birdbree/lt/blob/v1.1.0/docs/estimates.md)) from every run kept. |
 | `model` | `lt model status` | The second way of estimating, from the nearest earlier runs: `build`, `status`, `drop`. |
 | `log` | `lt log status` | The record's size against its caps; `compact` brings it under them; `close-gone` closes runs whose `lt` died before their end was kept. |
 | `stamp` | `lt stamp notes.md` | Fills the placeholders in files, or `-` from standard input to output, or in a command's arguments (`lt stamp -- git commit -m "at {{now}}"`). |
-| `issue` | `lt issue view 12` | Issues and pull requests from the copy; see [issues](https://github.com/birdbree/lt/blob/v1.0.0/docs/issues/README.md). |
-| `shims` | `lt shims list` | Programs timed at every call; see [shims](https://github.com/birdbree/lt/blob/v1.0.0/docs/shims.md). |
+| `issue` | `lt issue view 12` | Issues and pull requests from the copy; see [issues](https://github.com/birdbree/lt/blob/v1.1.0/docs/issues/README.md). |
+| `shims` | `lt shims list` | Programs timed at every call; see [shims](https://github.com/birdbree/lt/blob/v1.1.0/docs/shims.md). |
 | `init` | `lt init` | Writes `linear-time.toml` here. |
-| `config` | `lt config --origin` | The configuration in force, and where each key came from; `lt config files` lists the files it was read from; `lt config --for -- CMD` says what would govern that command (see [`lt config --for`](https://github.com/birdbree/lt/blob/v1.0.0/docs/config-for.md)). |
-| `doctor` | `lt doctor` | Looks at everything `lt` depends on and says what is wrong and how to mend it; see [`lt doctor`](https://github.com/birdbree/lt/blob/v1.0.0/docs/doctor.md). |
-| `allow` | `lt allow` | Trusts a project's or a directory's `linear-time.toml` in full; see [trust](https://github.com/birdbree/lt/blob/v1.0.0/docs/trust.md). |
+| `config` | `lt config --origin` | The configuration in force, and where each key came from; `lt config files` lists the files it was read from; `lt config --for -- CMD` says what would govern that command (see [`lt config --for`](https://github.com/birdbree/lt/blob/v1.1.0/docs/config-for.md)). |
+| `doctor` | `lt doctor` | Looks at everything `lt` depends on and says what is wrong and how to mend it; see [`lt doctor`](https://github.com/birdbree/lt/blob/v1.1.0/docs/doctor.md). |
+| `allow` | `lt allow` | Trusts a project's or a directory's `linear-time.toml` in full; see [trust](https://github.com/birdbree/lt/blob/v1.1.0/docs/trust.md). |
 | `deny` | `lt deny` | Stops trusting a file allowed before. |
 | `completions` | `lt completions zsh` | Shell completions. |
 
@@ -125,36 +125,36 @@ kept, so `ls` and `git status` through a shim leave no trace. A named kind is al
 
 | Subject | Where |
 | --- | --- |
-| Set up a project: the zone, shims, a tracker, `.gitignore`, your agent | [setup](https://github.com/birdbree/lt/blob/v1.0.0/docs/setup.md) |
-| Waiting on a run: `lt await` | [await](https://github.com/birdbree/lt/blob/v1.0.0/docs/await.md) |
-| Every placeholder, its forms and how it fails | [placeholders](https://github.com/birdbree/lt/blob/v1.0.0/docs/placeholders.md) |
-| How an estimate is made, and how far to trust it | [estimates](https://github.com/birdbree/lt/blob/v1.0.0/docs/estimates.md) |
-| Shims: programs timed at every call | [shims](https://github.com/birdbree/lt/blob/v1.0.0/docs/shims.md) |
-| Runs that wait their turn: classes, groups and tiers, `auto` | [the queue](https://github.com/birdbree/lt/blob/v1.0.0/docs/queue/README.md) |
-| Issues and pull requests: the copy, the tracker, writes that wait, the archive, SQL | [issues](https://github.com/birdbree/lt/blob/v1.0.0/docs/issues/README.md) |
-| What would govern a command: `lt config --for` | [config --for](https://github.com/birdbree/lt/blob/v1.0.0/docs/config-for.md) |
-| When something is wrong: `lt doctor` | [doctor](https://github.com/birdbree/lt/blob/v1.0.0/docs/doctor.md) |
-| The configuration: its files, how a value is written, and every key | [configuration](https://github.com/birdbree/lt/blob/v1.0.0/docs/configuration.md) |
-| How the configuration's files are laid over one another | [levels](https://github.com/birdbree/lt/blob/v1.0.0/docs/levels.md) |
-| What a project's file may do before you allow it | [trust](https://github.com/birdbree/lt/blob/v1.0.0/docs/trust.md) |
-| What is kept, and where | [what is kept](https://github.com/birdbree/lt/blob/v1.0.0/docs/kept.md) |
-| Environment variables and exit statuses | [environment](https://github.com/birdbree/lt/blob/v1.0.0/docs/environment.md) |
+| Set up a project: the zone, shims, a tracker, `.gitignore`, your agent | [setup](https://github.com/birdbree/lt/blob/v1.1.0/docs/setup.md) |
+| Waiting on a run: `lt await` | [await](https://github.com/birdbree/lt/blob/v1.1.0/docs/await.md) |
+| Every placeholder, its forms and how it fails | [placeholders](https://github.com/birdbree/lt/blob/v1.1.0/docs/placeholders.md) |
+| How an estimate is made, and how far to trust it | [estimates](https://github.com/birdbree/lt/blob/v1.1.0/docs/estimates.md) |
+| Shims: programs timed at every call | [shims](https://github.com/birdbree/lt/blob/v1.1.0/docs/shims.md) |
+| Runs that wait their turn: classes, groups and tiers, `auto` | [the queue](https://github.com/birdbree/lt/blob/v1.1.0/docs/queue/README.md) |
+| Issues and pull requests: the copy, the tracker, writes that wait, the archive, SQL | [issues](https://github.com/birdbree/lt/blob/v1.1.0/docs/issues/README.md) |
+| What would govern a command: `lt config --for` | [config --for](https://github.com/birdbree/lt/blob/v1.1.0/docs/config-for.md) |
+| When something is wrong: `lt doctor` | [doctor](https://github.com/birdbree/lt/blob/v1.1.0/docs/doctor.md) |
+| The configuration: its files, how a value is written, and every key | [configuration](https://github.com/birdbree/lt/blob/v1.1.0/docs/configuration.md) |
+| How the configuration's files are laid over one another | [levels](https://github.com/birdbree/lt/blob/v1.1.0/docs/levels.md) |
+| What a project's file may do before you allow it | [trust](https://github.com/birdbree/lt/blob/v1.1.0/docs/trust.md) |
+| What is kept, and where | [what is kept](https://github.com/birdbree/lt/blob/v1.1.0/docs/kept.md) |
+| Environment variables and exit statuses | [environment](https://github.com/birdbree/lt/blob/v1.1.0/docs/environment.md) |
 
 ## Contributing
 
-See [CONTRIBUTING.md](https://github.com/birdbree/lt/blob/v1.0.0/CONTRIBUTING.md): the checks
+See [CONTRIBUTING.md](https://github.com/birdbree/lt/blob/v1.1.0/CONTRIBUTING.md): the checks
 (`ci/check.sh`, the same as CI's), what they hold to, how the source is laid out, and the
 repository's rules. A security problem goes privately, as
-[SECURITY.md](https://github.com/birdbree/lt/blob/v1.0.0/SECURITY.md) says. Changes are in
-[CHANGELOG.md](https://github.com/birdbree/lt/blob/v1.0.0/CHANGELOG.md).
+[SECURITY.md](https://github.com/birdbree/lt/blob/v1.1.0/SECURITY.md) says. Changes are in
+[CHANGELOG.md](https://github.com/birdbree/lt/blob/v1.1.0/CHANGELOG.md).
 
 ## Licence
 
 Licensed under either of
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](https://github.com/birdbree/lt/blob/v1.0.0/LICENSE-APACHE) or
+- Apache License, Version 2.0 ([LICENSE-APACHE](https://github.com/birdbree/lt/blob/v1.1.0/LICENSE-APACHE) or
   <https://www.apache.org/licenses/LICENSE-2.0>)
-- MIT license ([LICENSE-MIT](https://github.com/birdbree/lt/blob/v1.0.0/LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+- MIT license ([LICENSE-MIT](https://github.com/birdbree/lt/blob/v1.1.0/LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
 
 at your option.
 
