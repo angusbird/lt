@@ -134,18 +134,13 @@ pub fn template(c: &Config) -> Result<String> {
     let Some(t) = &c.queue.held_notes_template else {
         bail!("no template for notes is set here ([queue.held] notes_template)");
     };
-    let outside = || {
-        Error(format!(
-            "[queue.held] notes_template = {t:?} leads outside the project: a template is a file inside it, relative to its root"
-        ))
+    let (at, real) = crate::config::shape::template_at(&c.root, t)?;
+    let Some(real) = real else {
+        return Err(crate::error::io(
+            &at,
+            &std::io::Error::from(std::io::ErrorKind::NotFound),
+        ));
     };
-    let inside = crate::name::InsideDir::checked(t).map_err(|_| outside())?;
-    let root = std::fs::canonicalize(&c.root).map_err(|e| crate::error::io(&c.root, &e))?;
-    let at = inside.path_in(&c.root);
-    let real = std::fs::canonicalize(&at).map_err(|e| crate::error::io(&at, &e))?;
-    if !real.starts_with(&root) {
-        return Err(outside());
-    }
     read_text(&real, "the template ([queue.held] notes_template)")
 }
 

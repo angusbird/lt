@@ -1158,6 +1158,56 @@ mod tests {
         check_every_key(CONFIG, &keys, "linear-time.toml");
     }
 
+    /// Every key a rule holds back (one not `Never`) has a malformed sample in the shape
+    /// check's whole test (`tests/shape.rs`, `SAMPLES`), by the key, so a key added later
+    /// without one fails here, whether its rule names it or covers its table. `queues.NAME`'s
+    /// keys are `queue`'s, and both requests tables `{requests}`, read by the same checks.
+    #[test]
+    fn every_key_held_back_has_a_sample_in_the_shape_test() {
+        let samples: std::collections::BTreeSet<String> =
+            regex::Regex::new(r#"\b(?:c|cu|s)\(\s*"([^"]+)""#)
+                .unwrap()
+                .captures_iter(include_str!("../../tests/shape.rs"))
+                .map(|c| c[1].to_string())
+                .collect();
+        let named = |k: &str| {
+            let k = k.replacen("queues.*.", "queue.", 1);
+            let k = k.replacen("issues.requests.", "{requests}.", 1).replacen(
+                "trackers.*.requests.",
+                "{requests}.",
+                1,
+            );
+            samples.contains(&k).then_some(()).ok_or(k)
+        };
+        let mut missing = vec![];
+        for (rules, keys) in [
+            (CONFIG, keys_of::<crate::config::FileT>()),
+            (SHIMS, keys_of::<crate::shims::LevelFile>()),
+        ] {
+            let forms: Vec<(String, When)> = rules
+                .iter()
+                .flat_map(|r| r.forms().into_iter().map(move |f| (f.0, r.when)))
+                .collect();
+            for k in keys {
+                let held = forms
+                    .iter()
+                    .any(|(f, w)| !matches!(w, When::Never) && covers(f, &k));
+                if held
+                    && !REFUSED.iter().any(|(r, _)| covers(r, &k))
+                    && let Err(k) = named(&k)
+                {
+                    missing.push(k);
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(
+            missing.is_empty(),
+            "keys held back with no sample in tests/shape.rs: {missing:?}"
+        );
+    }
+
     #[test]
     fn every_key_of_a_shims_file_is_held_or_granted_by_one_rule() {
         let keys = keys_of::<crate::shims::LevelFile>();

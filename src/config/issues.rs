@@ -340,50 +340,35 @@ pub(super) fn tracker_name_ok(name: &str) -> bool {
     Rule::Config.holds(name)
 }
 
-pub(super) fn tracker_of(
-    name: &str,
-    g: &TrackerT,
-    issues: &IssuesT,
-    at: &str,
-    root: &Path,
-) -> Result<Tracker> {
-    let base = &issues.requests;
-    let at = format!("{at}: [trackers.{name}]");
+/// A tracker's keys as one level's file says them, each alone: its name, its `kind`'s word,
+/// its `repo`'s form, its patterns, its views' names, its index. Whether its kind has the
+/// `repo` or `dir` it needs is judged once the levels are combined (`tracker_of`).
+struct Own {
+    name: Name<of::Config>,
+    mark: Option<Regex>,
+    refuse: Vec<(String, Regex)>,
+    index: Index,
+}
+
+fn own_keys(name: &str, g: &TrackerT, at: &str) -> Result<Own> {
     let Some(tracker) = Name::<of::Config>::ok(name) else {
         bail!("{at}: a tracker is named in lower case letters, digits, _ and -");
     };
-    let kind = match g.kind.as_deref() {
-        Some("github") => {
-            let Some(repo) = g.repo.clone() else {
-                bail!("{at} needs repo = \"owner/name\"")
-            };
-            let shape = Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").expect("a fixed pattern");
-            if !shape.is_match(&repo) {
-                bail!("{at} repo must be owner/name, not {repo:?}");
-            }
-            // Each part is a name, never a step of a path (`..`), so no call leaves the
-            // repository's own part of GitHub's API.
-            if repo.split('/').any(|part| part.starts_with('.')) {
-                bail!(
-                    "{at} repo must be owner/name, neither part beginning with a dot, not {repo:?}"
-                );
-            }
-            TrackerKind::Github { repo }
-        }
-        Some("files") => {
-            let Some(dir) = g.dir.as_deref() else {
-                bail!("{at} needs dir = \"DIR\" (where its items are kept as files)")
-            };
-            let p = expand_home(dir);
-            TrackerKind::Files {
-                dir: if p.is_absolute() { p } else { root.join(p) },
-                author: g.author.clone(),
-                read_only: g.read_only,
-            }
-        }
+    match g.kind.as_deref() {
+        None | Some("github" | "files") => {}
         Some(other) => bail!("{at} kind is \"github\" or \"files\", not {other:?}"),
-        None => bail!("{at} needs kind = \"github\" or \"files\""),
-    };
+    }
+    if let Some(repo) = &g.repo {
+        let shape = Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").expect("a fixed pattern");
+        if !shape.is_match(repo) {
+            bail!("{at} repo must be owner/name, not {repo:?}");
+        }
+        // Each part is a name, never a step of a path (`..`), so no call leaves the
+        // repository's own part of GitHub's API.
+        if repo.split('/').any(|part| part.starts_with('.')) {
+            bail!("{at} repo must be owner/name, neither part beginning with a dot, not {repo:?}");
+        }
+    }
     let compile = |rx: &str, key: &str| {
         Regex::new(rx).map_err(|e| {
             Error(format!(
@@ -425,15 +410,75 @@ pub(super) fn tracker_of(
             );
         }
     }
-    let index = index_of(&g.index, &at)?;
-    Ok(Tracker {
+    let index = index_of(&g.index, at)?;
+    Ok(Own {
         name: tracker,
-        kind,
-        stale_minutes: g.stale_minutes,
         mark,
         refuse,
-        views: g.views.clone(),
         index,
+    })
+}
+
+/// `[issues]` and each `[trackers.NAME]` as one level's file says them (`shape::check`): each
+/// key alone, a tracker's requests and archive over what is built in, and the baseline's too,
+/// with no tracker beside it. Whether `default` names a tracker is judged once combined.
+pub(super) fn alone(
+    issues: &IssuesT,
+    trackers: &std::collections::BTreeMap<String, TrackerT>,
+    at: &str,
+) -> Result<()> {
+    let (none, no) = (RequestsT::default(), ArchiveT::default());
+    let base = format!("{at}: [issues]");
+    requests_of(&none, &issues.requests, &base)?;
+    archive_of(&no, &issues.archive, &base)?;
+    for (name, g) in trackers {
+        let at = format!("{at}: [trackers.{name}]");
+        own_keys(name, g, &at)?;
+        requests_of(&none, &g.requests, &at)?;
+        archive_of(&no, &g.archive, &at)?;
+    }
+    Ok(())
+}
+
+pub(super) fn tracker_of(
+    name: &str,
+    g: &TrackerT,
+    issues: &IssuesT,
+    at: &str,
+    root: &Path,
+) -> Result<Tracker> {
+    let base = &issues.requests;
+    let at = format!("{at}: [trackers.{name}]");
+    let own = own_keys(name, g, &at)?;
+    let kind = match g.kind.as_deref() {
+        Some("github") => {
+            let Some(repo) = g.repo.clone() else {
+                bail!("{at} needs repo = \"owner/name\"")
+            };
+            TrackerKind::Github { repo }
+        }
+        Some("files") => {
+            let Some(dir) = g.dir.as_deref() else {
+                bail!("{at} needs dir = \"DIR\" (where its items are kept as files)")
+            };
+            let p = expand_home(dir);
+            TrackerKind::Files {
+                dir: if p.is_absolute() { p } else { root.join(p) },
+                author: g.author.clone(),
+                read_only: g.read_only,
+            }
+        }
+        Some(other) => bail!("{at} kind is \"github\" or \"files\", not {other:?}"),
+        None => bail!("{at} needs kind = \"github\" or \"files\""),
+    };
+    Ok(Tracker {
+        name: own.name,
+        kind,
+        stale_minutes: g.stale_minutes,
+        mark: own.mark,
+        refuse: own.refuse,
+        views: g.views.clone(),
+        index: own.index,
         requests: requests_of(base, &g.requests, &at)?,
         archive: archive_of(&issues.archive, &g.archive, &at)?,
         pages: g.pages.as_deref().map(|d| {

@@ -506,6 +506,20 @@ pub fn allow(start: &Path, dir: Option<&Path>, yes: bool, deny: bool) -> Result<
         // Hashed before they are read and shown: what is allowed is what was shown, or nothing.
         let shown: Vec<Allowed> = files.iter().map(|f| level_hash(f)).collect();
         let merged = read_levels(start, &TrustStore::default())?;
+        // What allowing them would leave is read first, and nothing is asked or allowed where
+        // a command would refuse it: each file's every key, the shims' file beside it, and the
+        // levels combined as they would stand allowed (a name one key gives another to match).
+        let mut trusting = TrustStore {
+            version: STORE_VERSION,
+            allowed: store.allowed.clone(),
+            ..TrustStore::default()
+        };
+        for (f, h) in files.iter().zip(&shown) {
+            trusting.allowed.insert(dir_key(f), h.clone());
+        }
+        read_levels(start, &trusting)
+            .and_then(|whole| crate::config::shape::allowable(&files, whole))
+            .map_err(|e| Error(format!("not allowed: {}", e.0)))?;
         let mut any = false;
         for f in &files {
             if is_trusted(&store, f) {

@@ -20,6 +20,7 @@ mod file;
 mod issues;
 mod queue;
 pub mod resolve;
+pub mod shape;
 #[cfg(test)]
 mod tests;
 mod timer;
@@ -180,18 +181,10 @@ impl Config {
         let at = path
             .as_ref()
             .map_or_else(|| "the configuration".into(), |p| p.display().to_string());
-        if let Some(zone) = &f.time.zone {
-            Clock::new(Some(zone)).map_err(|e| Error(format!("{at}: [time] zone: {e}")))?;
-        }
-        if f.timer.min_seconds < 0.0 {
-            bail!("{at}: [timer] min_seconds must not be negative");
-        }
-        if !(0.0..=600.0).contains(&f.timer.stop_grace) {
-            bail!("{at}: [timer] stop_grace is seconds, from 0 to 600");
-        }
+        time_keys(&f, &at)?;
         let log = log_of(&f.timer.log, &at, &root)?;
         let model = model_of(&f.timer.model, &at)?;
-        let queue = queues_of(&f.queue, &f.queues, &at, &root)?;
+        let queue = queues_of(&f.queue, &f.queues, &at, &root, true)?;
         let await_ = crate::awaiting::Conf::of(f.await_.max.as_deref(), f.await_.past.as_deref())
             .map_err(|e| Error(format!("{at}: [await] {e}")))?;
         let mut trackers = std::collections::BTreeMap::new();
@@ -541,6 +534,20 @@ fn expand_home(s: &str) -> PathBuf {
 
 /// One level's file checked whole against what the configuration knows, so a mistake is
 /// named with its file and line before the levels are combined.
+/// `[time]`'s zone and `[timer]`'s own numbers, each as it says itself.
+fn time_keys(f: &FileT, at: &str) -> Result<()> {
+    if let Some(zone) = &f.time.zone {
+        Clock::new(Some(zone)).map_err(|e| Error(format!("{at}: [time] zone: {e}")))?;
+    }
+    if f.timer.min_seconds < 0.0 {
+        bail!("{at}: [timer] min_seconds must not be negative");
+    }
+    if !(0.0..=600.0).contains(&f.timer.stop_grace) {
+        bail!("{at}: [timer] stop_grace is seconds, from 0 to 600");
+    }
+    Ok(())
+}
+
 pub fn check_level(text: &str, at: &str) -> Result<()> {
     let raw: toml::Table =
         toml::from_str(text).map_err(|e| Error(format!("{at}: {}", e.to_string().trim_end())))?;
@@ -590,7 +597,9 @@ pub fn check_level(text: &str, at: &str) -> Result<()> {
             )?;
         }
     }
-    Ok(())
+    // And every other key as it says itself (`shape`): what 1.0 judged only once it applied
+    // is refused or said as `shape::ON_LATENT` chooses.
+    shape::met(shape::check(&file, at))
 }
 
 /// The configuration for the working directory, from every level. Required: an error where
@@ -712,6 +721,17 @@ fn load_at_as(dir: &Path, required: bool, check_state: bool) -> Result<Config> {
             "no {NAME} here or in any directory above; `lt init` writes one at the project's root"
         );
     }
+    let c = built(levels)?;
+    // The user's state for this checkout is its own, or nothing is read from it.
+    if check_state {
+        crate::state::check(&c.root, &c.state_dir)?;
+    }
+    Ok(c)
+}
+
+/// The configuration the levels combined (`levels`) make, built and checked as every command
+/// reads it, the user's state aside: what `lt allow` asks of the levels as they would stand.
+pub(crate) fn built(levels: crate::levels::Merged) -> Result<Config> {
     let mut table = levels.table.clone();
     // A tracker whose repository or directory is held back is off until allowed:
     // `tracker()` says why, in place of a missing key.
@@ -780,10 +800,6 @@ fn load_at_as(dir: &Path, required: bool, check_state: bool) -> Result<Config> {
                 );
             }
         }
-    }
-    // The user's state for this checkout is its own, or nothing is read from it.
-    if check_state {
-        crate::state::check(&c.root, &c.state_dir)?;
     }
     // The classes held back until `lt allow`, by queue, and what is said of them.
     for ((at, name), file) in crate::levels::held_classes(&levels) {

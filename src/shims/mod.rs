@@ -206,15 +206,7 @@ impl Shim {
     /// What its runs ask of the queue, its group's keys left to the queue to lay under.
     pub fn queue_ask(&self) -> Result<crate::queue::Ask> {
         use crate::queue::{Ask, Sel};
-        let max_wait = match &self.max_wait {
-            None => None,
-            Some(t) => Some(crate::queue::seconds(t).ok_or_else(|| {
-                Error(format!(
-                    "the shim {}: max_wait = {t:?}: a number and a unit (\"30 min\")",
-                    self.name
-                ))
-            })?),
-        };
+        let max_wait = self.max_wait_seconds()?;
         Ok(Ask {
             sel: self.queue.as_ref().map(|q| match q {
                 QueueKey::On(true) => Sel::Match,
@@ -232,6 +224,21 @@ impl Shim {
 }
 
 impl Shim {
+    /// Its `max_wait`, in seconds, where it sets one.
+    fn max_wait_seconds(&self) -> Result<Option<f64>> {
+        self.max_wait
+            .as_ref()
+            .map(|t| {
+                crate::queue::seconds(t).ok_or_else(|| {
+                    Error(format!(
+                        "the shim {}: max_wait = {t:?}: a number and a unit (\"30 min\")",
+                        self.name
+                    ))
+                })
+            })
+            .transpose()
+    }
+
     pub fn named(name: &str) -> Shim {
         Shim {
             name: name.into(),
@@ -372,7 +379,14 @@ pub(crate) fn held_in(file: &Path, root: &Path) -> Vec<crate::levels::Held> {
     held
 }
 
+/// A level's shims file read and checked, each shim as it says itself; a malformed `max_wait`,
+/// which lt 1.0 judged only at that shim's call, as `config::shape::ON_LATENT` chooses, or
+/// refused where `whole`.
 fn read_level(path: &Path) -> Result<Table> {
+    read_level_as(path, false)
+}
+
+fn read_level_as(path: &Path, whole: bool) -> Result<Table> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Table::new()),
@@ -392,8 +406,23 @@ fn read_level(path: &Path) -> Result<Table> {
         let mut d = d;
         d.name = name;
         d.check().map_err(|e| Error(format!("{at}: {e}")))?;
+        let wait = d
+            .max_wait_seconds()
+            .map(|_| ())
+            .map_err(|e| Error(format!("{at}: {e}")));
+        if whole {
+            wait?;
+        } else {
+            crate::config::shape::met(wait)?;
+        }
     }
     Ok(raw)
+}
+
+/// A shims file read and checked whole, every key refused that is malformed, as `lt allow`
+/// reads it before allowing it.
+pub fn check_file_whole(path: &Path) -> Result<()> {
+    read_level_as(path, true).map(|_| ())
 }
 
 /// A shims' file read and checked as the shims read it (`lt doctor`'s check of it).

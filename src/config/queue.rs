@@ -8,14 +8,19 @@ use crate::bail;
 use crate::error::{Error, Result};
 use crate::name::{Name, of};
 
+/// `[queue]` and every `[queues.NAME]`, checked and read. With `combined`, the levels combined
+/// (every command's configuration); without, one level's file as it says itself
+/// (`shape::check`): a name another key must match (`uses_queue`, a class's `defer` and
+/// `beside`) and a window's keys together are judged only once combined.
 pub(super) fn queues_of(
     q: &QueueT,
     named: &std::collections::BTreeMap<String, QueueT>,
     at: &str,
     root: &Path,
+    combined: bool,
 ) -> Result<crate::queue::Queues> {
     use crate::queue::{Ask, Group, Sel, Tier, seconds};
-    let mut default = queue_of(q, at, root)?;
+    let mut default = queue_of(q, at, root, combined)?;
     let mut out = std::collections::BTreeMap::new();
     for (name, n) in named {
         if !tracker_name_ok(name) || name == "default" {
@@ -34,7 +39,7 @@ pub(super) fn queues_of(
                 "{at}: [queues.{name}]: groups are [queue]'s; a group names its queue with uses_queue = {name:?}"
             );
         }
-        let mut c = queue_of(n, &format!("{at}: [queues.{name}]"), root)?;
+        let mut c = queue_of(n, &format!("{at}: [queues.{name}]"), root, combined)?;
         // It names the queue's directory: a `Name`, by the check just made.
         c.name = Some(Name::<of::Config>::checked(name)?);
         out.insert(name.clone(), c);
@@ -55,6 +60,7 @@ pub(super) fn queues_of(
             bail!("{at}: [queue.groups.{name}]: a group's name is letters, digits, - and _");
         }
         if let Some(u) = &g.uses_queue
+            && combined
             && !out.contains_key(u)
         {
             bail!("{at}: [queue.groups.{name}] uses_queue = {u:?}, which is no [queues.NAME]");
@@ -95,11 +101,8 @@ pub(super) fn queues_of(
             },
         );
     }
-    let mut windows = std::collections::BTreeMap::new();
-    for (name, w) in &q.windows {
-        windows.insert(name.clone(), window_of(name, w, at)?);
-    }
-    defer_names_a_window(&default.classes, &windows, at)?;
+    let windows = windows_of(q, &default.classes, at, combined)?;
+    template_form(q.held.notes_template.as_deref(), at)?;
     Ok(crate::queue::Queues {
         default,
         named: out,
@@ -113,6 +116,27 @@ pub(super) fn queues_of(
         held_notes_template: q.held.notes_template.clone(),
         held_on_end: on_end(q.held.on_end.as_ref(), at)?,
     })
+}
+
+/// `[queue.windows.NAME]`: each window's keys checked; `combined`, each window whole, and each
+/// class's `defer` naming one of them.
+fn windows_of(
+    q: &QueueT,
+    classes: &std::collections::BTreeMap<String, crate::queue::Class>,
+    at: &str,
+    combined: bool,
+) -> Result<std::collections::BTreeMap<String, crate::queue::window::Window>> {
+    let mut windows = std::collections::BTreeMap::new();
+    for (name, w) in &q.windows {
+        let keys = window_keys(name, w, at)?;
+        if combined {
+            windows.insert(name.clone(), window_of(name, keys, at)?);
+        }
+    }
+    if combined {
+        defer_names_a_window(classes, &windows, at)?;
+    }
+    Ok(windows)
 }
 
 /// Each class's `defer` names a window that is set.
@@ -214,9 +238,34 @@ pub(super) fn held_env(names: &[String], at: &str) -> Result<Vec<String>> {
     Ok(v)
 }
 
-/// `[queue.windows.NAME]`, checked: its times, its days, how many at once.
-fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::window::Window> {
-    use crate::queue::window::{DAYS, Window, after, time_of_day};
+/// `[queue.held] notes_template`'s form: a file inside the project, relative to its root, by
+/// plain parts. Where it leads, links followed, is judged where it is read.
+fn template_form(t: Option<&str>, at: &str) -> Result<()> {
+    if let Some(t) = t
+        && crate::name::InsideDir::checked(t).is_err()
+    {
+        bail!(
+            "{at}: [queue.held] notes_template = {t:?}: a template is a file inside the project, relative to its root (no `..`, not absolute)"
+        );
+    }
+    Ok(())
+}
+
+/// A window's keys, each as it says itself: its name, its times, its days, how many at once.
+/// A nearer level may set some of a farther level's window, so they are judged together only
+/// once combined (`window_of`).
+#[derive(Clone, Copy)]
+struct WindowKeys {
+    from: Option<u16>,
+    until: Option<u16>,
+    end_by: Option<u16>,
+    days: [bool; 7],
+    at_once: u32,
+    keep_awake: bool,
+}
+
+fn window_keys(name: &str, w: &super::WindowT, at: &str) -> Result<WindowKeys> {
+    use crate::queue::window::{DAYS, time_of_day};
     let t = format!("{at}: [queue.windows.{name}]");
     if let Err(e) = crate::name::Name::<crate::name::of::Window>::checked(name) {
         bail!("{t}: {e}");
@@ -232,18 +281,9 @@ fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::w
             })
             .transpose()
     };
-    let (Some(from), Some(until)) = (time(&w.from, "from")?, time(&w.until, "until")?) else {
-        bail!("{t}: from and until are both needed (\"00:05\", \"08:30\")");
-    };
-    if from == until {
-        bail!("{t}: from and until are the same time: a window must last");
-    }
+    let from = time(&w.from, "from")?;
+    let until = time(&w.until, "until")?;
     let end_by = time(&w.end_by, "end_by")?;
-    if let Some(e) = end_by
-        && after(from, e) < after(from, until)
-    {
-        bail!("{t}: end_by comes before until (each is the first such time after from)");
-    }
     let mut days = [w.days.is_none(); 7];
     for d in w.days.iter().flatten() {
         let Some(i) = DAYS.iter().position(|x| x == d) else {
@@ -261,8 +301,7 @@ fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::w
     if at_once > MAX_AT_ONCE {
         bail!("{t} at_once = {at_once}: at most {MAX_AT_ONCE}");
     }
-    Ok(Window {
-        name: name.to_string(),
+    Ok(WindowKeys {
         from,
         until,
         end_by,
@@ -272,7 +311,34 @@ fn window_of(name: &str, w: &super::WindowT, at: &str) -> Result<crate::queue::w
     })
 }
 
-fn queue_of(q: &QueueT, at: &str, root: &Path) -> Result<crate::queue::QueueConf> {
+/// `[queue.windows.NAME]` as the levels combined set it, its keys checked (`window_keys`):
+/// both times, a window that lasts, an end after `until`.
+fn window_of(name: &str, k: WindowKeys, at: &str) -> Result<crate::queue::window::Window> {
+    use crate::queue::window::{Window, after};
+    let t = format!("{at}: [queue.windows.{name}]");
+    let (Some(from), Some(until)) = (k.from, k.until) else {
+        bail!("{t}: from and until are both needed (\"00:05\", \"08:30\")");
+    };
+    if from == until {
+        bail!("{t}: from and until are the same time: a window must last");
+    }
+    if let Some(e) = k.end_by
+        && after(from, e) < after(from, until)
+    {
+        bail!("{t}: end_by comes before until (each is the first such time after from)");
+    }
+    Ok(Window {
+        name: name.to_string(),
+        from,
+        until,
+        end_by: k.end_by,
+        days: k.days,
+        at_once: k.at_once,
+        keep_awake: k.keep_awake,
+    })
+}
+
+fn queue_of(q: &QueueT, at: &str, root: &Path, combined: bool) -> Result<crate::queue::QueueConf> {
     use crate::queue::{QueueConf, Say, seconds};
     let secs = |v: &Option<String>, key: &str, default: f64| -> Result<f64> {
         match v {
@@ -296,7 +362,8 @@ fn queue_of(q: &QueueT, at: &str, root: &Path) -> Result<crate::queue::QueueConf
     };
     let mut classes = std::collections::BTreeMap::new();
     for (name, c) in &q.classes {
-        classes.insert(name.clone(), class_of(name, c, at, root, Some(&q.classes))?);
+        let all = combined.then_some(&q.classes);
+        classes.insert(name.clone(), class_of(name, c, at, root, all)?);
     }
     Ok(QueueConf {
         enabled: q.enabled,

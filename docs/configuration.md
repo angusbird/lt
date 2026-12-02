@@ -26,6 +26,12 @@ Two variables stand over the files: `LINEAR_TIME_ZONE` names the zone over every
 
 A file is TOML. Every key is optional, and a key or table `lt` does not know is an error that
 names its file and line, and the known key nearest to it: a misspelt key is never ignored.
+Every value is checked for its shape wherever its file is read, by every command and whether
+or not the file is allowed: a word of its set, a number in its range, a duration, size, time of
+day or pattern that reads as one, a name or a path of the right form. What only the files
+together can say (a name another key must match, a window's `from` and `until` as one, a
+tracker's `kind` with its `repo` or `dir`) is judged once they are laid together, and by `lt
+allow` as they would stand once it allowed them ([trust](trust.md)).
 
 ## Writing values
 

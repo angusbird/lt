@@ -1024,12 +1024,17 @@ mod held {
             p.ok(&["queue", "notes", "--template"]),
             "## Why\n(say why)\n"
         );
+        // Its form is checked as the file is read, allowed or not: never allowed so.
         let p = project(&format!(
             "{NIGHT}[queue.held]\nnotes_template = \"../template.md\"\n"
         ));
-        p.ok(&["allow", "--yes"]);
+        let out = p.fails(&["allow", "--yes"]);
+        assert!(out.contains("notes_template"), "{out}");
         let out = p.fails(&["queue", "notes", "--template"]);
-        assert!(out.contains("outside"), "{out}");
+        assert!(
+            out.contains("a template is a file inside the project"),
+            "{out}"
+        );
     }
 
     /// A template that is a link leading outside the project is refused, by `--template` and
