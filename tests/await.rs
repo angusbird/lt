@@ -800,3 +800,19 @@ fn an_ended_run_whose_exit_is_not_known_is_one_under_status() {
     let (out, _) = awaited(&p, &["--status", "abad1dea0001"]);
     assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
 }
+
+/// `--id` with fewer characters than name a run says it is too short, not that no run's id
+/// begins so.
+#[test]
+fn an_id_too_short_is_said_too_short() {
+    let p = project("");
+    p.ok(&["run", "k", "--", "true"]);
+    let (out, _) = awaited(&p, &["--id", "abc"]);
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    assert!(
+        format!("{}{}", out.stdout, out.stderr).contains("too short"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+}

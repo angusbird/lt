@@ -14,6 +14,8 @@
 //! those processes is gone: an lt keeps a run's end before it exits, so an end is seen within
 //! half a second of it.
 
+#[cfg(feature = "held")]
+mod held;
 mod read;
 #[cfg(test)]
 mod tests;
@@ -47,6 +49,8 @@ pub struct Ask {
     /// Names taken as kinds alone (`--kind`), and as ids alone (`--id`).
     pub kinds: Vec<String>,
     pub ids: Vec<String>,
+    /// A window of held runs, waited on in place of a run (`--window`).
+    pub window: Option<String>,
     pub until: AwaitUntil,
     pub max: Option<String>,
     pub past: Option<String>,
@@ -204,6 +208,25 @@ pub fn cmd_await(ask: &Ask) -> Result<i32> {
         },
         None => c.await_.past,
     };
+    if let Some(name) = &ask.window {
+        #[cfg(feature = "held")]
+        return Ok(held::wait_window(
+            &c,
+            &clock,
+            &held::WindowAsk {
+                name,
+                until: ask.until,
+                max: Duration::from_secs_f64(max.max(0.0)),
+                past,
+                json: ask.json,
+            },
+        ));
+        #[cfg(not(feature = "held"))]
+        {
+            println!("not found: no window {name:?}: this lt is built without held runs");
+            return Ok(NOT_FOUND);
+        }
+    }
     let mut kept = Kept::read(&c);
     let ids = match read::resolve(&kept, ask, &clock) {
         Ok(ids) => ids,
@@ -318,7 +341,7 @@ impl Wait<'_> {
             Now::Ended { .. } | Now::Going { .. } if self.ask.until == AwaitUntil::Started => {
                 Some(Woke::Started)
             }
-            Now::Ended { .. } => Some(Woke::Ended),
+            Now::Ended { .. } | Now::Stopped { .. } => Some(Woke::Ended),
             Now::Lost { .. } => Some(Woke::Lost),
             Now::Left { .. } => Some(Woke::Left),
             _ => None,
@@ -340,6 +363,10 @@ impl Wait<'_> {
             Now::Waiting { .. } => {
                 let m = k.ticket.as_ref()?.expected?;
                 (kept.queue_start(k, self.clock)? + m * 60.0, m)
+            }
+            Now::Held { end, .. } => {
+                let (e, m) = (*end)?;
+                (e, m.unwrap_or(0.0))
             }
             _ => return None,
         };
@@ -388,7 +415,7 @@ impl Wait<'_> {
             .map(|(_, n)| match n {
                 // An exit not kept is never taken for a success.
                 Now::Ended { exit, .. } => exit.unwrap_or(1),
-                Now::Lost { .. } => 1,
+                Now::Lost { .. } | Now::Stopped { .. } => 1,
                 _ => 0,
             })
             .find(|e| *e != 0)
@@ -398,7 +425,7 @@ impl Wait<'_> {
     /// A run's line.
     fn line(&self, kept: &Kept, k: &Known, n: &Now, w: Woke) -> String {
         let at = self.clock.epoch();
-        let name = format!("{} ({})", k.kind, k.id);
+        let name = k.name();
         match (w, n) {
             (Woke::Ended, Now::Ended { exit, minutes, .. }) => format!(
                 "ended: {name} took {}, exit {}",
@@ -409,8 +436,18 @@ impl Wait<'_> {
                 "lost: {name} its lt is gone and nothing of its end was kept (started {})",
                 self.clock.show(*t0, None)
             ),
-            (Woke::Left, Now::Left { why, .. }) => {
-                format!("never ran: {name} left the queue ({why})")
+            (Woke::Left, Now::Left { why, .. }) => format!("never ran: {name} {why}"),
+            (Woke::Ended, Now::Stopped { by }) => format!(
+                "stopped: {name}{}",
+                by.as_ref()
+                    .map(|b| format!(" (by {b})"))
+                    .unwrap_or_default()
+            ),
+            (Woke::Max, Now::Held { window, .. }) => {
+                format!("the wait's maximum passed: {name} held for the window {window}")
+            }
+            (Woke::Estimate, Now::Held { window, .. }) => {
+                format!("still held: {name} for the window {window}, past its plan's end")
             }
             (
                 Woke::Started,
@@ -489,6 +526,11 @@ impl Wait<'_> {
                 v["left"] = json!(kept.left_minutes(k, taken).map(|(m, _, _)| m));
             }
             Now::Lost { t0 } => v["started"] = json!(iso(*t0)),
+            Now::Held { window, end } => {
+                v["window"] = json!(window);
+                v["estimate"] = json!(end.and_then(|e| e.1));
+            }
+            Now::Stopped { by } => v["stopped_by"] = json!(by),
             Now::Left { why, .. } => v["left_why"] = json!(why),
             Now::Waiting { .. } => {
                 v["estimate"] = json!(k.ticket.as_ref().and_then(|t| t.expected));

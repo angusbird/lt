@@ -231,6 +231,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             last: _,
             kind,
             id,
+            window,
             status,
             json,
         } => {
@@ -238,6 +239,7 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                 runs,
                 kinds: kind,
                 ids: id,
+                window,
                 until,
                 max,
                 past,

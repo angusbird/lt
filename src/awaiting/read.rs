@@ -40,7 +40,7 @@ pub(super) struct Known {
     pub(super) kind: String,
     /// Begun from this checkout.
     pub(super) here: bool,
-    start: Option<Value>,
+    pub(super) start: Option<Value>,
     group: Option<(i64, Option<u64>)>,
     end: Option<Value>,
     left: Option<Value>,
@@ -48,14 +48,63 @@ pub(super) struct Known {
     /// Which queue its ticket is in (an index into `Kept::queues`).
     queue: usize,
     kept: Option<Run>,
+    /// A held run's (`#N`): the id of the run its attempt is, where one has started.
+    pub(super) run_id: Option<String>,
+    /// A held run's: when its latest attempt began (its `running` line), and its estimate.
+    pub(super) running: Option<(f64, Option<f64>)>,
+    /// A held run, or a run its class deferred: where it stands as the held runs' files say.
+    pub(super) held: Option<HeldNow>,
+    /// A deferred run's: when it was held, for which is the last run begun here.
+    pub(super) added: Option<f64>,
+    /// A held run named by the id its class deferred it as: that id, said beside `#N`.
+    pub(super) deferred_as: Option<String>,
     /// The order its latest start or leaving line was read in: of two begun in the same
     /// instant, the later kept.
     seq: usize,
 }
 
+/// Where a held run stands, as its files say (`held::State`), read with the rest.
+#[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "held"), allow(dead_code))]
+pub(super) enum HeldNow {
+    /// Waiting for its window; when its window's plan has it end, and its estimate.
+    Held {
+        window: String,
+        end: Option<(f64, Option<f64>)>,
+    },
+    /// Started: its attempt's start line says the rest.
+    Running,
+    Ended {
+        exit: Option<i32>,
+        t0: Option<f64>,
+        t1: Option<f64>,
+        minutes: Option<f64>,
+    },
+    /// Stopped while it ran, and by whom.
+    Stopped { by: Option<String> },
+    /// Being stopped: going until its attempt is over; since then, its starter's process.
+    Stopping {
+        t0: f64,
+        pid: Option<(i64, Option<u64>)>,
+    },
+    /// Over without running (cancelled, left for good, set aside), or a later lt's: why.
+    Over { why: String },
+    /// A run its class deferred, named by its own id: held as `#n` for `window`.
+    Deferred { n: u64, window: String },
+}
+
 /// Where a run stands.
 #[derive(Clone, Debug)]
 pub(super) enum Now {
+    /// Held for later, for its window: when the window's plan has it end, and its estimate.
+    #[cfg_attr(not(feature = "held"), allow(dead_code))]
+    Held {
+        window: String,
+        end: Option<(f64, Option<f64>)>,
+    },
+    /// A held run stopped while it ran, and by whom.
+    #[cfg_attr(not(feature = "held"), allow(dead_code))]
+    Stopped { by: Option<String> },
     /// Waiting its turn in a queue, since then.
     Waiting {
         since: f64,
@@ -77,7 +126,7 @@ pub(super) enum Now {
     },
     /// Its lt gone and nothing of its end kept (nor anything of its command still running).
     Lost { t0: f64 },
-    /// It left the queue without running, and why.
+    /// It will not run now (it left the queue, was cancelled or deferred), and why, in words.
     Left { why: String },
 }
 
@@ -87,7 +136,11 @@ impl Now {
         match self {
             Now::Waiting { pid, start, .. } => Some((*pid, *start)),
             Now::Going { pid, .. } => *pid,
-            _ => None,
+            Now::Held { .. }
+            | Now::Stopped { .. }
+            | Now::Ended { .. }
+            | Now::Lost { .. }
+            | Now::Left { .. } => None,
         }
     }
 
@@ -98,13 +151,94 @@ impl Now {
             Now::Ended { .. } => "ended",
             Now::Lost { .. } => "lost",
             Now::Left { .. } => "left",
+            Now::Held { .. } => "held",
+            Now::Stopped { .. } => "stopped",
         }
     }
 }
 
 impl Known {
+    /// A run known so far by its id alone.
+    #[cfg_attr(not(feature = "held"), allow(dead_code))]
+    pub(super) fn named(id: String) -> Known {
+        Known {
+            id,
+            ..Known::default()
+        }
+    }
+
+    /// How a line names it: `KIND (ID)`, or a held run's `#N KIND`, with its attempt's run.
+    pub(super) fn name(&self) -> String {
+        if !self.id.starts_with('#') {
+            return format!("{} ({})", self.kind, self.id);
+        }
+        let words: Vec<String> = [
+            self.run_id.as_ref().map(|r| format!("run {r}")),
+            self.deferred_as
+                .as_ref()
+                .map(|d| format!("deferred as {d}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if words.is_empty() {
+            format!("{} {}", self.id, self.kind)
+        } else {
+            format!("{} {} ({})", self.id, self.kind, words.join("; "))
+        }
+    }
+
+    /// Where a held run stands, where its files settle it; None where its attempt's start
+    /// line says (it is going).
+    fn held_now(&self) -> Option<Now> {
+        Some(match self.held.as_ref()? {
+            HeldNow::Held { window, end } => Now::Held {
+                window: window.clone(),
+                end: *end,
+            },
+            HeldNow::Deferred { n, window } => Now::Left {
+                why: format!(
+                    "deferred to the window {window} as #{n} (lt await #{n} waits through the window)"
+                ),
+            },
+            HeldNow::Over { why } => Now::Left { why: why.clone() },
+            HeldNow::Stopped { by } => Now::Stopped { by: by.clone() },
+            HeldNow::Stopping { t0, pid } => Now::Going {
+                t0: *t0,
+                estimate: self.running.and_then(|r| r.1),
+                pid: *pid,
+            },
+            HeldNow::Ended {
+                exit,
+                t0,
+                t1,
+                minutes,
+            } => Now::Ended {
+                exit: *exit,
+                t0: *t0,
+                t1: *t1,
+                minutes: *minutes,
+            },
+            HeldNow::Running => {
+                if self.start.is_some() || self.end.is_some() || self.kept.is_some() {
+                    return None;
+                }
+                // Begun, its start line not yet kept: going, waited on by the files.
+                let (t0, estimate) = self.running.unwrap_or((0.0, None));
+                Now::Going {
+                    t0,
+                    estimate,
+                    pid: None,
+                }
+            }
+        })
+    }
+
     /// Where it stands now, by what is kept and by whether its processes are there.
     pub(super) fn now(&self) -> Now {
+        if let Some(n) = self.held_now() {
+            return n;
+        }
         let t0 = self.start.as_ref().and_then(|s| s["t0"].as_f64());
         if let Some(e) = &self.end {
             if e["closed"] == "gone" {
@@ -134,7 +268,7 @@ impl Known {
         }
         if let Some(l) = &self.left {
             return Now::Left {
-                why: l["why"].as_str().unwrap_or("left").to_string(),
+                why: format!("left the queue ({})", l["why"].as_str().unwrap_or("left")),
             };
         }
         if let Some(s) = &self.start {
@@ -199,7 +333,7 @@ impl Known {
         let s = self.start.as_ref().and_then(|s| s["t0"].as_f64());
         let t = self.ticket.as_ref().map(|t| t.came);
         let l = self.left.as_ref().and_then(|l| l["t"].as_f64());
-        (s.or(t).or(l).unwrap_or(0.0), self.seq)
+        (s.or(t).or(l).or(self.added).unwrap_or(0.0), self.seq)
     }
 }
 
@@ -245,6 +379,10 @@ impl Kept {
             {
                 k.kept = Some(r.clone());
             }
+        }
+        #[cfg(feature = "held")]
+        if let Ok(clock) = c.clock() {
+            super::held::add(c, &clock, &mut runs);
         }
         Kept {
             runs,
@@ -434,6 +572,12 @@ fn tickets_in(dir: &Path) -> Vec<Ticket> {
         .collect()
 }
 
+/// Which of two runs began later, for the held runs' reader.
+#[cfg(feature = "held")]
+pub(super) fn later_of(a: &Known, b: &Known) -> std::cmp::Ordering {
+    later(a, b)
+}
+
 /// Which of two runs began later: by time, then by the order kept.
 fn later(a: &Known, b: &Known) -> std::cmp::Ordering {
     let (ta, sa) = a.latest();
@@ -459,6 +603,14 @@ pub(super) fn resolve(
     }
     let mut found = vec![];
     for n in names {
+        // A held run, by its number.
+        if n.starts_with('#') {
+            if !kept.runs.contains_key(n.as_str()) {
+                return Err(format!("not found: no run held here as {n}"));
+            }
+            found.push(n.clone());
+            continue;
+        }
         // A name that is both a kind known here and an id's beginning is never guessed at.
         let id = match by_id(kept, n)? {
             Some(id) if kept.is_kind(n) => {
@@ -472,6 +624,11 @@ pub(super) fn resolve(
         found.push(id);
     }
     for i in &ask.ids {
+        if i.len() < SHORTEST {
+            return Err(format!(
+                "not found: {i:?} is too short to name a run: give at least {SHORTEST} characters of its id"
+            ));
+        }
         found.push(by_id(kept, i)?.ok_or_else(|| {
             format!("not found: no run's id begins {i:?}, here or in another checkout of yours")
         })?);
@@ -523,6 +680,13 @@ fn by_kind(kept: &Kept, n: &str, clock: &Clock) -> std::result::Result<String, S
     let of_kind = || kept.runs.values().filter(|k| k.here && k.kind == n);
     if let Some(k) = of_kind()
         .filter(|k| matches!(k.now(), Now::Going { .. } | Now::Waiting { .. }))
+        .max_by(|a, b| later(a, b))
+    {
+        return Ok(k.id.clone());
+    }
+    // None going or waiting: a run of it its class deferred, which says where it went.
+    if let Some(k) = of_kind()
+        .filter(|k| matches!(k.held, Some(HeldNow::Deferred { .. })))
         .max_by(|a, b| later(a, b))
     {
         return Ok(k.id.clone());

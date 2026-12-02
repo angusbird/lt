@@ -110,6 +110,8 @@ impl Verdict {
 
 /// A run as it was asked for, kept where it is held in place of running.
 pub struct Run<'a> {
+    /// The id the run has: kept on the deferral.
+    pub id: &'a str,
     pub kind: Option<&'a str>,
     pub argv: &'a [String],
     pub units: Option<f64>,
@@ -188,6 +190,7 @@ fn hold(c: &Config, clock: &Clock, p: &Prepared, ask: &DeferAsk, run: &Run, wind
         deferred: Some(Deferred {
             class: class.clone(),
             from,
+            run: Some(run.id.to_string()),
         }),
     };
     let by = asked.asker.clone();

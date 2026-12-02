@@ -104,6 +104,10 @@ pub struct Held {
 pub struct Deferred {
     pub class: String,
     pub from: String,
+    /// The id the run had when its class deferred it, so `lt await ID` finds where it went;
+    /// absent on a deferral of an lt before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
 }
 
 impl Held {

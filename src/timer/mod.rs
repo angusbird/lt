@@ -302,6 +302,9 @@ pub struct Timer {
     pub background: bool,
     /// Read a summarised month's runs from its archive, where one is kept (`--archived`).
     pub archived: bool,
+    /// Whether an estimate made here may keep the model it made in the cache (`lt await`, which
+    /// writes nothing, says no).
+    pub keep_model: bool,
     /// What the next run's start and run lines keep of the held run it is (`held`, `window`,
     /// `held_minutes`, `for`), where it is one (`lt run --held-run N`).
     pub held: serde_json::Map<String, serde_json::Value>,
@@ -338,6 +341,7 @@ impl Timer {
             defer: crate::queue::DeferAsk::default(),
             background: false,
             archived: false,
+            keep_model: true,
         })
     }
 

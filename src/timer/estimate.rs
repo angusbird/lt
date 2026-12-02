@@ -56,6 +56,7 @@ impl Timer {
                     }
                     if !sizes.is_empty()
                         && !self.archived
+                        && self.keep_model
                         && let Ok(text) = serde_json::to_string(&model)
                     {
                         let _ = write_by_rename(&path, text.as_bytes());

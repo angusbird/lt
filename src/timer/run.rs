@@ -109,6 +109,7 @@ impl Timer {
                 p,
                 &std::mem::take(&mut self.defer),
                 &crate::held::defer::Run {
+                    id: &id,
                     kind: asked.0,
                     argv: command,
                     units,

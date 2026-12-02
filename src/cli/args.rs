@@ -239,6 +239,10 @@ pub(super) enum Cmd {
         /// An id or its beginning, taken as an id alone
         #[arg(long, value_name = "I")]
         id: Vec<String>,
+        /// A window of runs held for later, in place of a run: its opening (`--until started`),
+        /// or its runs over (`ended`), or its plan's end (`estimate`)
+        #[arg(long, value_name = "W", conflicts_with_all = ["runs", "kind", "id", "last", "all"])]
+        window: Option<String>,
         /// Exit with the run's own exit where it ended (1 where it was lost)
         #[arg(long)]
         status: bool,

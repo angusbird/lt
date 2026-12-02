@@ -110,7 +110,12 @@ keeps are what a version number promises.
   started here); `--any` (the default) and `--all` for several. `[await] max` (built in 4 h)
   and `[await] past` (a duration or a share of the estimate) set the defaults of `--max` and
   `--past`; a longer `max`, or any `past`, from a project's file waits for `lt allow`. It reads
-  what lt keeps and writes nothing; it needs no daemon. See docs/await.md.
+  what lt keeps and writes nothing; it needs no daemon. **Held runs:** `lt await #N` waits on
+  a run held for later through its window, in every mode (its plan's end, its start, its end);
+  `lt await --window W` waits for a window's opening (`--until started`), its runs' end
+  (`ended`) or its plan's end (`estimate`); a run its class deferred, named by its id, kind or as
+  the last, is 77 at once, its line naming the number it is held as (the deferral keeps the
+  run's id, `deferred.run`). See docs/await.md.
 - **A run's id, where a caller can read it:** `lt run`'s first line (its waiting line, where
   it waits its turn) now ends `(run ID)`, `lt queue` shows `run ID` beside each run, and its
   ticket keeps `run` and `root` (the checkout's real path), in `lt queue --json` too. The start

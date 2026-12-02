@@ -28,6 +28,29 @@ started through `lt` by any session, shim or project of yours is found the same 
   one ended lately: the line names that run's id, to await it by id if it is the one meant.
 - **Nothing**, or `--last`: the last run started or queued from this checkout, whatever its
   state. If it has ended, `lt await` wakes at once and says so.
+- **`#N`**, a run held for later ([held runs](queue/held.md)): waited on through its window in
+  every mode. Held, its expected end is its window's plan's (where the runs before it have
+  estimates); once its window's drain starts it, it is waited on as any run going, and its line
+  names the run it started as (`ended: #7 ci (run 3cd55dd297c8) took 12 min, exit 0`). One
+  cancelled, left for good or set aside will not run: 77. A run stopped while it ran (`lt queue
+  cancel N --running`) is going until its attempt is over, as `lt queue retry` judges it (its
+  starter's end written, or its starter and its command's group gone), then said stopped: `0`
+  (`1` under `--status`).
+- **`--window W`**, in place of a run: `--until started` wakes when the window opens (at once
+  where it is open, or one of its runs is going); `ended` when nothing of it is held or going,
+  or, with 77, when the opening it was seen open in has passed its `until` with runs of it
+  still held, unrun (they stay held for the next opening, and how many is said); `estimate` at its plan's end as well, where every
+  run held for it has an estimate (`--past` a share of the plan's length). `--max` bounds it as
+  any wait: a window that opens at night is past a 4-hour `--max` by day. A window that can
+  never open (held runs turned off here, or a window of no day) is refused at once, exit 2.
+
+**A run its class deferred** ([deferred by its class](queue/held.md#deferred-by-its-class)),
+named by its id, its kind or as the last, will not run now: 77 at once, whatever `--until`
+asks, its line naming the number it is held as and its window (`never ran: ci (3cd55dd297c8)
+deferred to the window night as #7 (lt await #7 waits through the window)`). It waits through
+the window only when named by its number. The deferral keeps the run's id for this, and once
+its window has started the held run, the id follows it as `#N` does (`ended: #7 ci (run
+4a70…; deferred as 3cd55dd297c8) took 12 min, exit 0`).
 
 A run started by a shim whose `say` is `none` prints no first line: it is found by its kind or
 as the last. A run of an `lt` before 1.1 is found once it has started (by its start line); while
@@ -74,7 +97,8 @@ not found: no run "ci" going or waiting here; its last here, 3cd55dd297c8, ended
 ```
 
 `--json` prints one object: `why` (`ended`, `lost`, `never ran`, `started`, `still going`,
-`max`), `exit`, and `runs`, each with its `id`, `kind`, `state` (`waiting`, `going`, `ended`,
+`max`), `exit`, and `runs` (for `--window`: `window`, and how many of its runs are `going`,
+`held` and `ended`), each with its `id`, `kind`, `state` (`waiting`, `going`, `ended`,
 `lost`, `left`), its own `why`, `exit`, `started`, `ended`, `took` (minutes), `estimate`
 (minutes) and `left` (the fresh minutes left, or null).
 
@@ -85,7 +109,7 @@ not found: no run "ci" going or waiting here; its last here, 3cd55dd297c8, ended
 | `0` | the run ended, whatever its own exit (in the line and the JSON); or it started, under `--until started`; or it was lost |
 | `75` | the estimate (and `--past`) passed and it is still going, or still waiting its turn |
 | `124` | `--max` passed |
-| `77` | it will not run: it left the queue unrun (`lt queue leave`, or `max_wait` with `then = "fail"`) |
+| `77` | it will not run: it left the queue unrun (`lt queue leave`, or `max_wait` with `then = "fail"`), its class deferred it to a window (named by its id, kind or as the last), or, held, it was cancelled, left for good or set aside; or a window's opening closed with its runs still held, unrun |
 | `2` | not found, a beginning of an id that begins two runs, or words that cannot be read |
 
 `--status` passes the run's own exit through where it ended (`lt await ci --status && deploy`),
