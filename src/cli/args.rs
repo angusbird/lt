@@ -186,7 +186,7 @@ pub(super) enum Cmd {
         #[arg(long, value_name = "NAME", global = true)]
         queue: Option<String>,
         /// As JSON: one object per queue; for `hold`, its number and its window's plan; for
-        /// `held`, the plans; for `show`, the run
+        /// `held`, the plans; for `show`, the run; for `mine` and `summary`, what they list
         #[arg(long, global = true)]
         json: bool,
     },
@@ -837,6 +837,45 @@ pub enum QueueCmd {
     Log {
         /// Its number (`3` or `#3`)
         id: String,
+    },
+    /// Keep the watcher's account of a held run that is over (FILE: UTF-8 text, at most
+    /// 256 KiB; one a run, replaced whole by a later one), or, with no FILE, print the one kept
+    Report {
+        /// Its number (`3` or `#3`)
+        id: String,
+        /// The account, kept whole with the run and readable by you alone
+        file: Option<std::path::PathBuf>,
+        /// Who reports, kept with it
+        #[arg(long, value_name = "NAME", requires = "file")]
+        by: Option<String>,
+    },
+    /// The held runs an asker asked for, and how each stands: held, going, or over (with its
+    /// exit, how long it took against its estimate, and its report's first lines)
+    Mine {
+        /// Only those that are over and not yet acknowledged (`lt queue ack N`)
+        #[arg(long)]
+        unseen: bool,
+        /// Who asks (else `LINEAR_TIME_ASKER`; one or the other is needed)
+        #[arg(long, value_name = "NAME")]
+        asker: Option<String>,
+    },
+    /// Mark a held run that is over as read: it leaves `mine --unseen` until a retry of it is over
+    Ack {
+        /// Its number (`3` or `#3`)
+        id: String,
+        /// Who acknowledges it, kept with it
+        #[arg(long, value_name = "NAME")]
+        by: Option<String>,
+    },
+    /// One opening of a window: each run started in it, what was left and why, and what is
+    /// still held (by default the latest opening whose `until` has passed)
+    Summary {
+        /// The window (needed where more than one is set)
+        #[arg(long, value_name = "NAME")]
+        window: Option<String>,
+        /// The opening that opens on this date (YYYY-MM-DD, in the project's zone)
+        #[arg(long, value_name = "DATE")]
+        on: Option<String>,
     },
 }
 

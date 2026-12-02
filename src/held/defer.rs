@@ -172,7 +172,8 @@ fn hold(c: &Config, clock: &Clock, p: &Prepared, ask: &DeferAsk, run: &Run, wind
         dir: String::new(),
         window: window.to_string(),
         for_,
-        asker: None,
+        // Who asks, where it is said: so a deferred run is in its asker's `lt queue mine`.
+        asker: super::marks::asker_var(),
         group: p.me.group.clone(),
         added: 0.0,
         host: String::new(),
@@ -189,7 +190,8 @@ fn hold(c: &Config, clock: &Clock, p: &Prepared, ask: &DeferAsk, run: &Run, wind
             from,
         }),
     };
-    match super::commands::hold_now(c, clock, asked, None, None) {
+    let by = asked.asker.clone();
+    match super::commands::hold_now(c, clock, asked, by.as_deref(), None) {
         Ok(h) => {
             let now = clock.epoch();
             let opens = c

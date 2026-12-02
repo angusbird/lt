@@ -26,7 +26,7 @@ pub struct Notes {
 
 /// A file read as notes are: at most [`NOTES_MAX`] (one byte more is never read), as UTF-8
 /// text; `what` names it in the refusal.
-fn read_text(path: &Path, what: &str) -> Result<String> {
+pub(super) fn read_text(path: &Path, what: &str) -> Result<String> {
     let file = std::fs::File::open(path).map_err(|e| crate::error::io(path, &e))?;
     let mut bytes = Vec::new();
     file.take(NOTES_MAX + 1)

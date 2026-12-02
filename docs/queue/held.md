@@ -324,12 +324,56 @@ drain starts runs by it, so a window that such a file sets or changes, never all
 nothing: the drain refuses it, naming the file and `lt allow`. `hold` and `held` read it all
 the same, and say that a drain will refuse it, and why.
 
+## Handing over
+
+A held run is often asked for by one person (or agent) and seen through by another, hours
+apart. Four commands carry what passes between them, so an asker who was not told, or was not
+running, finds its results when it next looks:
+
+- `lt queue report N FILE [--by NAME]`: the watcher's account of a run that is over (ended,
+  stopped, left for good or cancelled), kept whole with it (`report.md`, readable by you alone;
+  UTF-8 text, at most 256 KiB). One a run: a later report replaces it whole, a later attempt's
+  too (the earlier text is gone; its mark and SHA-256 stay), and `report` says what it replaced. It is refused for
+  a run still held or going. `lt queue report N` prints it whole, never redacted, as `notes N`
+  prints notes; `show` says only its length, who reported and of which attempt. A report
+  changed by hand since is still printed, and said to have changed.
+- `lt queue mine [--unseen] [--asker NAME]`: the runs an asker asked for, each with how it
+  stands (held, running, ended with its exit and how long it took against the estimate it
+  started with, stopped and by whom, left and why, cancelled), and the first three lines of its
+  report, redacted as what a run is for is. `--unseen`: only those that are over and not yet
+  acknowledged.
+- `lt queue ack N [--by NAME]`: marks a run that is over as read. A retry makes it unseen again
+  once its new attempt is over; a second `ack` writes nothing.
+- `lt queue summary [--window W] [--on DATE]`: one opening's account: each run started in it
+  (one line a start: a run retried and started again in the same opening has two), with who
+  asked, what for, when it started and ended, how long against its estimate, its exit or who
+  stopped it, and whether it was reported; what was left unrun and why; and what is still held.
+  By default the latest opening whose `until` has passed; `--on` the one that opens on that date,
+  in the project's zone. A run started by hand outside its window is in no opening's account.
+
+`--json` gives `mine` and `summary` whole. All four read the held runs' own files and nothing
+else, compose nothing those files do not hold, and work with held runs turned off, as `show`
+and `cancel` do.
+
+**Who asks** is said by `--asker NAME`, else by `LINEAR_TIME_ASKER`: `hold` keeps it where
+`--asker` is not given, a run its class defers keeps it as its asker, and `mine` needs one or
+the other: lt does not guess it from the group or the login. An agent that hands runs over sets
+`LINEAR_TIME_ASKER` once and runs `lt queue mine --unseen` at the start of each session.
+
+**Marks, not events.** A report and an acknowledgement are kept beside the run
+(`marks.jsonl`: each with its time, who, and the attempt it is of, numbered by what came of
+it, so a retry cancelled before it started is an attempt of its own; a report's with its
+SHA-256), never in its history, so the run's state is read from its events alone, and an lt
+that does not know a mark reads the run as it is. The estimate a start was made with is kept on
+its `running` line; a run started by an earlier lt has none, and `mine` says so.
+
 ## Where they are kept
 
 In your own state for the checkout, never in the project ([what lt keeps](../kept.md)):
 `held/N/run.json`, what the run is, written once; `held/N/events.jsonl`, one line each time
 its state changes; `held/N/claim.json`, who started it, and `held/N/claims/`, the claims of
-starts that did not reach the command; `held/N/log`, its output as a drain kept it; and
+starts that did not reach the command; `held/N/log`, its output as a drain kept it;
+its report and its marks, `report.md` and `marks.jsonl` in its directory; and
 `held/config.json`, the configuration they were held under. A held run of
 another checkout, or of another clone of the same repository, is never seen.
 

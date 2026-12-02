@@ -506,6 +506,7 @@ fn left_unrun(
 /// The starter's last word, asked as the run's turn comes, just before its command starts: a
 /// drain's run whose window's `until` has passed leaves unrun (held for the next opening); one
 /// whose directory now resolves outside the checkout leaves for good; else `running` is written
+/// (with the estimate the run starts with)
 /// (and `began` set, so a failure after it is not said to be before the command), with the run's
 /// number and its attempt's.
 fn last_word(
@@ -518,7 +519,7 @@ fn last_word(
     began: Rc<Cell<bool>>,
 ) -> crate::timer::LastWord {
     let (clock, at, who) = (clock.clone(), state.to_path_buf(), by_words(by));
-    Box::new(move || {
+    Box::new(move |estimated: Option<f64>| {
         if until.is_some_and(|u| clock.epoch() > u) {
             return Some(Leave::again("until"));
         }
@@ -531,6 +532,10 @@ fn last_word(
         }
         let mut more = Map::new();
         more.insert("pid".into(), json!(std::process::id()));
+        // The estimate it starts with, kept with the start: what `mine` and `summary` read.
+        if let Some(e) = estimated {
+            more.insert("estimated".into(), json!(e));
+        }
         let more = with_attempt(more, attempt);
         if let Err(err) = super::event_with(&at, n, "running", clock.epoch(), Some(&who), more) {
             return Some(Leave {

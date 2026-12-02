@@ -17,6 +17,12 @@ pub fn window<'a>(c: &'a Config, asked: Option<&str>) -> Result<&'a Window> {
     if c.queue.held_off {
         bail!("runs are not held here: [queue.held] enabled = false");
     }
+    window_named(c, asked)
+}
+
+/// The window named, else the one there is, whether or not runs are held here (what reads what
+/// was held, as `summary` does).
+pub(super) fn window_named<'a>(c: &'a Config, asked: Option<&str>) -> Result<&'a Window> {
     let ws = &c.queue.windows;
     match asked {
         Some(n) => ws.get(n).ok_or_else(|| {
@@ -157,6 +163,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
         bail!("--for says what the run is for, for whoever reads it later: it is needed");
     }
     let w = window(c, h.window)?;
+    let asker = h.asker.map(String::from).or_else(super::marks::asker_var);
     let notes = h.notes.map(super::notes::read_given).transpose()?;
     super::notes::check(c, notes.as_ref())?;
     let clock = c.clock()?;
@@ -171,7 +178,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             dir: String::new(),
             window: w.name.clone(),
             for_: h.for_.to_string(),
-            asker: h.asker.map(String::from),
+            asker: asker.clone(),
             group: crate::queue::group_of(&c.queue, None),
             added: 0.0,
             host: String::new(),
@@ -184,7 +191,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             class: None,
             deferred: None,
         },
-        h.asker,
+        asker.as_deref(),
         notes.as_ref(),
     )?;
     if let Some(f) = super::window_not_allowed(c, &w.name) {
@@ -388,7 +395,7 @@ fn overlapping(plans: &[Plan]) -> Vec<(String, String)> {
     out
 }
 
-fn entry(c: &Config, id: &str) -> Result<Entry> {
+pub(super) fn entry(c: &Config, id: &str) -> Result<Entry> {
     let n = super::id_of(id)?;
     super::read(&c.state_dir, n)?.ok_or_else(|| {
         Error(format!(
@@ -421,19 +428,7 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     if let Some(g) = &r.group {
         println!("  group: {g}");
     }
-    // By name, never by value: the values are the user's, on disk only.
-    let kept: Vec<String> = std::iter::once(if r.path.is_some() {
-        "PATH (as held, the shims first)".to_string()
-    } else {
-        "PATH (unset when held: the shims alone)".to_string()
-    })
-    .chain(r.config.as_ref().map(|_| "LINEAR_TIME_CONFIG".to_string()))
-    .chain(r.env.iter().map(|(k, v)| match v {
-        Some(_) => k.clone(),
-        None => format!("{k} (unset)"),
-    }))
-    .collect();
-    println!("  environment kept: {}", kept.join(", "));
+    println!("  environment kept: {}", kept_names(r));
     if let Some(sha) = &r.notes_sha {
         match super::notes::kept(&c.state_dir, r.id)? {
             Some(n) => println!(
@@ -443,6 +438,9 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
             ),
             None => println!("  notes: gone (notes.md is no longer in its directory)"),
         }
+    }
+    if let Some(l) = super::marks::show_line(c, r.id)? {
+        println!("  {l}");
     }
     if e.state == State::SetAside {
         let by = e
@@ -501,6 +499,23 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
         println!("  {} {}{by}{more}", clock.show(ev.t, None), ev.event);
     }
     Ok(())
+}
+
+/// What a held run keeps of the environment, by name, never by value: the values are the
+/// user's, on disk only.
+fn kept_names(r: &Held) -> String {
+    std::iter::once(if r.path.is_some() {
+        "PATH (as held, the shims first)".to_string()
+    } else {
+        "PATH (unset when held: the shims alone)".to_string()
+    })
+    .chain(r.config.as_ref().map(|_| "LINEAR_TIME_CONFIG".to_string()))
+    .chain(r.env.iter().map(|(k, v)| match v {
+        Some(_) => k.clone(),
+        None => format!("{k} (unset)"),
+    }))
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 /// A command's words as a shell would read them back.

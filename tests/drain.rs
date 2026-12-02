@@ -4291,3 +4291,678 @@ fn a_record_in_a_checkout_with_no_linear_time_file_is_not_read() {
     let o = at(&p, common::NOW, &["run", "build", "--", "true"]);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
 }
+
+// ------------------------------------------------------------------ handing over: the marks
+
+/// The opening of the night after the stood-still clock's day, at moments inside it.
+const NIGHT_AT: fn(&str) -> String = |hm| format!("2031-03-05T{hm}:00Z");
+/// The morning after that night: its opening is over.
+const MORNING: &str = "2031-03-05T10:00:00Z";
+
+/// `lt` at `now` with these variables set, waited on.
+fn at_with(p: &Project, now: &str, args: &[&str], vars: &[(&str, &str)]) -> Out {
+    finish(spawn_with(p, now, args, vars))
+}
+
+/// `lt queue ... --json` at `now`, which must succeed, read.
+fn json_at(p: &Project, now: &str, args: &[&str], vars: &[(&str, &str)]) -> serde_json::Value {
+    let mut all = args.to_vec();
+    all.push("--json");
+    let o = at_with(p, now, &all, vars);
+    assert_eq!(o.code, 0, "lt {all:?}: {}{}", o.stdout, o.stderr);
+    serde_json::from_str(o.stdout.trim()).unwrap_or_else(|e| panic!("{e}: {}", o.stdout))
+}
+
+/// Hold a run of `ci` asked for by `asker`.
+fn hold_for(p: &Project, asker: &str, for_: &str, line: &str) {
+    p.ok(&[
+        "queue", "hold", "--for", for_, "--asker", asker, "ci", "--", "sh", "-c", line,
+    ]);
+}
+
+/// The ids `mine --json` lists.
+fn ids(v: &serde_json::Value) -> Vec<u64> {
+    v["runs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no runs: {v}"))
+        .iter()
+        .map(|r| r["id"].as_u64().unwrap())
+        .collect()
+}
+
+fn marks(p: &Project, n: u32) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(p.state_dir().join(format!("held/{n}/marks.jsonl")))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn sha256_hex(text: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(text)
+        .iter()
+        .fold(String::new(), |mut hex, b| {
+            use std::fmt::Write;
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
+}
+
+/// The starter keeps the estimate it started with on its `running` line, so a run going, ended
+/// or lost has it; `mine` says how long the run took against it, and of a run whose `running`
+/// has none (an older lt's) that no estimate was kept.
+#[test]
+fn the_estimate_is_kept_as_the_run_starts_and_mine_says_took_against_it() {
+    let p = project(NIGHT);
+    hold_for(&p, "ana", "first", "true");
+    hold_for(&p, "ana", "second", "true");
+    let o = at(&p, &NIGHT_AT("00:10"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let running = events(&p, 1)
+        .into_iter()
+        .find(|e| e["event"] == "running")
+        .expect("a running line");
+    assert_eq!(running["estimated"].as_f64(), Some(1.0), "{running}");
+    // #2's line as an older lt wrote it: no estimate.
+    let path = p.state_dir().join("held/2/events.jsonl");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let older: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let mut v: serde_json::Value = serde_json::from_str(l).unwrap();
+            if let Some(o) = v.as_object_mut() {
+                o.remove("estimated");
+            }
+            v.to_string()
+        })
+        .collect();
+    std::fs::write(&path, older.join("\n") + "\n").unwrap();
+    let v = json_at(&p, MORNING, &["queue", "mine", "--asker", "ana"], &[]);
+    assert_eq!(ids(&v), [1, 2], "{v}");
+    assert_eq!(v["runs"][0]["estimated"].as_f64(), Some(1.0), "{v}");
+    assert!(v["runs"][0]["minutes"].as_f64().is_some(), "{v}");
+    assert!(v["runs"][1]["estimated"].is_null(), "{v}");
+    let o = at(&p, MORNING, &["queue", "mine", "--asker", "ana"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let one = o
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("#1 "))
+        .unwrap_or("");
+    assert!(
+        one.contains("ended, exit 0") && one.contains("against about"),
+        "{}",
+        o.stdout
+    );
+    let two = o
+        .stdout
+        .lines()
+        .find(|l| l.starts_with("#2 "))
+        .unwrap_or("");
+    assert!(two.contains("no estimate kept"), "{}", o.stdout);
+}
+
+/// Who asks is said by `--asker`, else `LINEAR_TIME_ASKER` (empty is unset), by `hold` and
+/// `mine` alike, `--asker` over the variable; `mine` with neither refuses, naming both, and
+/// lt guesses nothing from the group.
+#[test]
+fn mine_knows_the_asker_by_flag_or_variable_and_refuses_with_neither() {
+    let p = project(NIGHT);
+    let o = at_with(
+        &p,
+        common::NOW,
+        &[
+            "queue", "hold", "--for", "a", "--asker", "ana", "ci", "--", "true",
+        ],
+        &[],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let bo = [("LINEAR_TIME_ASKER", "bo")];
+    let o = at_with(
+        &p,
+        common::NOW,
+        &["queue", "hold", "--for", "b", "ci", "--", "true"],
+        &bo,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let o = at_with(
+        &p,
+        common::NOW,
+        &[
+            "queue", "hold", "--for", "c", "--asker", "ana", "ci", "--", "true",
+        ],
+        &bo,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let shown = json_at(&p, common::NOW, &["queue", "show", "2"], &[]);
+    assert_eq!(shown["asker"], "bo", "{shown}");
+    let ana = [("LINEAR_TIME_ASKER", "ana")];
+    assert_eq!(
+        ids(&json_at(&p, common::NOW, &["queue", "mine"], &ana)),
+        [1, 3]
+    );
+    assert_eq!(
+        ids(&json_at(
+            &p,
+            common::NOW,
+            &["queue", "mine", "--asker", "bo"],
+            &ana
+        )),
+        [2]
+    );
+    for vars in [
+        &[][..],
+        &[("LINEAR_TIME_ASKER", "")][..],
+        &[("LINEAR_TIME_GROUP", "ana")][..],
+    ] {
+        let o = at_with(&p, common::NOW, &["queue", "mine"], vars);
+        assert_eq!(o.code, 2, "{vars:?}: {}{}", o.stdout, o.stderr);
+        assert!(
+            o.stderr.contains("--asker") && o.stderr.contains("LINEAR_TIME_ASKER"),
+            "{}",
+            o.stderr
+        );
+    }
+    let o = at_with(&p, common::NOW, &["queue", "mine", "--asker", "cy"], &[]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("nothing asked by cy"), "{}", o.stdout);
+}
+
+/// A run its class defers takes its asker from `LINEAR_TIME_ASKER`, so it is in that asker's
+/// `mine`; with none set it has none.
+#[test]
+fn a_deferral_takes_its_asker_from_the_variable() {
+    let p = project(DEFER);
+    let o = at_with(
+        &p,
+        common::NOW,
+        &["run", "ci", "--", "true"],
+        &[("LINEAR_TIME_ASKER", "cy")],
+    );
+    assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
+    let o = at(&p, common::NOW, &["run", "ci", "--", "true"]);
+    assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
+    assert_eq!(
+        json_at(&p, common::NOW, &["queue", "show", "1"], &[])["asker"],
+        "cy"
+    );
+    assert!(json_at(&p, common::NOW, &["queue", "show", "2"], &[])["asker"].is_null());
+    assert_eq!(
+        ids(&json_at(
+            &p,
+            common::NOW,
+            &["queue", "mine", "--asker", "cy"],
+            &[]
+        )),
+        [1]
+    );
+}
+
+/// `--unseen` lists the runs that are over and not acknowledged: ended or cancelled, never one
+/// held or going. `ack` marks the current attempt read (refused for one not over; a second
+/// writes nothing); a retry makes it unseen again once the new attempt is over.
+#[test]
+fn unseen_until_acknowledged_and_again_once_a_retry_is_over() {
+    let p = project(NIGHT);
+    hold_for(&p, "ana", "a", "true");
+    hold_for(&p, "ana", "b", "true");
+    let unseen = |now: &str| {
+        ids(&json_at(
+            &p,
+            now,
+            &["queue", "mine", "--asker", "ana", "--unseen"],
+            &[],
+        ))
+    };
+    assert!(unseen(common::NOW).is_empty(), "held is not over");
+    let o = at(&p, common::NOW, &["queue", "ack", "1"]);
+    assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("#1 is held"), "{}", o.stderr);
+    assert_eq!(marks(&p, 1), Vec::<serde_json::Value>::new());
+    p.ok(&["queue", "cancel", "2", "--by", "bo"]);
+    assert_eq!(unseen(common::NOW), [2], "cancelled by another is news");
+    let o = at(&p, &NIGHT_AT("00:10"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(unseen(MORNING), [1, 2]);
+    let text = at(&p, MORNING, &["queue", "mine", "--asker", "ana"]).stdout;
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("#1 ") && l.ends_with("; unseen")),
+        "{text}"
+    );
+    let o = at(&p, MORNING, &["queue", "ack", "1", "--by", "ana"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stdout.contains("#1 acknowledged"), "{}", o.stdout);
+    let m = marks(&p, 1);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0]["mark"], "acknowledged", "{m:?}");
+    assert_eq!(m[0]["by"], "ana", "{m:?}");
+    assert_eq!(m[0]["attempt"], 1, "{m:?}");
+    let o = at(&p, MORNING, &["queue", "ack", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        o.stdout.contains("already acknowledged by ana"),
+        "{}",
+        o.stdout
+    );
+    assert_eq!(marks(&p, 1).len(), 1, "a second ack writes nothing");
+    assert_eq!(unseen(MORNING), [2]);
+    p.ok(&["queue", "ack", "2"]);
+    assert_eq!(unseen(MORNING), Vec::<u64>::new());
+    let o = at(&p, MORNING, &["queue", "retry", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(unseen(MORNING).is_empty(), "held again: not over");
+    let o = at(&p, NEXT_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(
+        unseen(NEXT_NIGHT),
+        [1],
+        "the new attempt is over and unseen"
+    );
+    let v = json_at(&p, NEXT_NIGHT, &["queue", "mine", "--asker", "ana"], &[]);
+    assert_eq!(v["runs"][0]["attempt"], 2, "{v}");
+    assert_eq!(v["runs"][0]["unseen"], true, "{v}");
+    p.ok(&["queue", "ack", "1"]);
+    assert_eq!(unseen(NEXT_NIGHT), Vec::<u64>::new());
+}
+
+/// A report is the watcher's account of a run that is over: refused while it is held or going,
+/// past 256 KiB or not UTF-8 (nothing written); kept whole for the user alone, replaced whole
+/// by a later one, its SHA-256 on its mark; printed whole by `report N` alone; three lines of
+/// it, redacted, in `mine`; `show` gives its length and never its text; changed by hand, said.
+#[test]
+fn a_report_is_kept_whole_replaced_whole_and_shown_three_lines_redacted() {
+    let p = project(&format!(
+        "{NIGHT}[timer.log.redact]\nsecret = \"hunter2\"\n"
+    ));
+    p.ok(&["allow", "--yes"]);
+    hold_for(&p, "ana", "a", &gated("one"));
+    let report =
+        "all green but one\nthe token hunter2 leaked\nthird line\nfourth line, not in mine\n";
+    p.write("r.md", report);
+    let o = at(&p, common::NOW, &["queue", "report", "1", "r.md"]);
+    assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("#1 is held"), "{}", o.stderr);
+    let drain = spawn(&p, &NIGHT_AT("00:10"), &["queue", "drain"]);
+    until("#1 running", || {
+        events(&p, 1).iter().any(|e| e["event"] == "running")
+    });
+    let o = at(&p, &NIGHT_AT("00:11"), &["queue", "report", "1", "r.md"]);
+    assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("#1 is running"), "{}", o.stderr);
+    std::fs::write(p.path().join("gate"), "").unwrap();
+    let o = finish(drain);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let big = p.path().join("big.md");
+    std::fs::write(&big, vec![b'a'; 256 * 1024 + 1]).unwrap();
+    let o = at(&p, MORNING, &["queue", "report", "1", "big.md"]);
+    assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("256 KiB"), "{}", o.stderr);
+    std::fs::write(p.path().join("bin.md"), [0xff, 0xfe, 0x00]).unwrap();
+    let o = at(&p, MORNING, &["queue", "report", "1", "bin.md"]);
+    assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("UTF-8"), "{}", o.stderr);
+    assert!(marks(&p, 1).is_empty(), "nothing written");
+    let o = at(
+        &p,
+        MORNING,
+        &["queue", "report", "1", "r.md", "--by", "watch"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let kept = p.state_dir().join("held/1/report.md");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), report);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
+    }
+    let m = marks(&p, 1);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0]["mark"], "reported", "{m:?}");
+    assert_eq!(m[0]["by"], "watch", "{m:?}");
+    assert_eq!(m[0]["attempt"], 1, "{m:?}");
+    assert_eq!(m[0]["sha"], sha256_hex(report.as_bytes()).as_str(), "{m:?}");
+    // Whole, never redacted: asked for by that run's number.
+    assert_eq!(at(&p, MORNING, &["queue", "report", "1"]).stdout, report);
+    let mine = at(&p, MORNING, &["queue", "mine", "--asker", "ana"]).stdout;
+    assert!(mine.contains("report by watch"), "{mine}");
+    assert!(mine.contains("| all green but one"), "{mine}");
+    assert!(mine.contains("| third line"), "{mine}");
+    assert!(
+        !mine.contains("fourth line") && !mine.contains("hunter2"),
+        "{mine}"
+    );
+    assert!(
+        mine.contains("4 lines in all (lt queue report 1)"),
+        "{mine}"
+    );
+    let v = json_at(&p, MORNING, &["queue", "mine", "--asker", "ana"], &[]);
+    assert_eq!(
+        v["runs"][0]["report"]["lines"].as_array().map(Vec::len),
+        Some(3),
+        "{v}"
+    );
+    assert!(!v.to_string().contains("hunter2"), "{v}");
+    let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
+    assert!(
+        show.contains("report: 4 lines, by watch, of attempt 1 (lt queue report 1)"),
+        "{show}"
+    );
+    assert!(!show.contains("all green"), "{show}");
+    // Replaced whole by a later one.
+    p.write("r2.md", "second account\n");
+    let o = at(&p, MORNING, &["queue", "report", "1", "r2.md"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        o.stdout.contains("replacing the report of attempt 1"),
+        "{}",
+        o.stdout
+    );
+    assert_eq!(
+        at(&p, MORNING, &["queue", "report", "1"]).stdout,
+        "second account\n"
+    );
+    assert_eq!(marks(&p, 1).len(), 2);
+    // Changed by hand: still printed, and said.
+    std::fs::write(&kept, "edited\n").unwrap();
+    let o = at(&p, MORNING, &["queue", "report", "1"]);
+    assert_eq!(o.stdout, "edited\n");
+    assert!(
+        o.stderr.contains("changed since it was reported"),
+        "{}",
+        o.stderr
+    );
+    let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
+    assert!(show.contains("changed since it was reported"), "{show}");
+}
+
+/// The night `summary` is read of: #1 ended and reported; #2 ended, retried and run again in
+/// the same opening; #3 started and stopped by bo (its lines as its starter and a cancel write
+/// them); #4 held during the night and left past `until`, still held.
+fn a_night_to_sum_up(p: &Project) {
+    hold_for(p, "ana", "one", "true");
+    hold_for(p, "ana", "two", "true");
+    let o = at(p, &NIGHT_AT("00:10"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    p.write("r.md", "fine\n");
+    let o = at(
+        p,
+        &NIGHT_AT("00:15"),
+        &["queue", "report", "1", "r.md", "--by", "watch"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(p, &NIGHT_AT("00:20"), &["queue", "retry", "2"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(p, &NIGHT_AT("00:30"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(
+        p,
+        &NIGHT_AT("00:35"),
+        &[
+            "queue", "hold", "--for", "three", "--asker", "bo", "ci", "--", "true",
+        ],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(
+        p,
+        &NIGHT_AT("00:36"),
+        &["queue", "hold", "--for", "four", "ci", "--", "true"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    // #3 started and stopped by bo, as its starter and a cancel write it.
+    let t = |hm: &str| epoch_of(&NIGHT_AT(hm));
+    append_event(
+        p,
+        3,
+        &serde_json::json!({"event": "running", "t": t("00:40"), "by": "drain night", "attempt": 1, "pid": 1, "estimated": 1.0}),
+    );
+    append_event(
+        p,
+        3,
+        &serde_json::json!({"event": "stopped", "t": t("00:45"), "by": "bo", "attempt": 1}),
+    );
+    append_event(
+        p,
+        3,
+        &serde_json::json!({"event": "ended", "t": t("00:45"), "exit": null, "minutes": 5.0, "attempt": 1}),
+    );
+    // Past until, #4 is left for the next opening.
+    let o = at(p, PAST_UNTIL, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+}
+
+/// `summary` is one opening's account, from the held runs' own files: each attempt started in
+/// it (a run retried and started again in the same opening twice), with who asked, for what,
+/// its times against its estimate, its exit or who stopped it, and whether it was reported;
+/// what was left and why; what is still held. By default the latest opening that has passed;
+/// `--on DATE` the one that opens that day.
+#[test]
+fn summary_gives_one_openings_account() {
+    let p = project(NIGHT);
+    a_night_to_sum_up(&p);
+    let t = |hm: &str| epoch_of(&NIGHT_AT(hm));
+    let v = json_at(&p, MORNING, &["queue", "summary"], &[]);
+    assert_eq!(v["window"], "night", "{v}");
+    assert_eq!(v["open"].as_f64(), Some(t("00:05")), "{v}");
+    let rows: Vec<(u64, u64, String)> = v["runs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{v}"))
+        .iter()
+        .map(|r| {
+            (
+                r["id"].as_u64().unwrap(),
+                r["attempt"].as_u64().unwrap(),
+                r["state"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (1, 1, "ended".to_string()),
+            (2, 1, "ended".to_string()),
+            (2, 2, "ended".to_string()),
+            (3, 1, "stopped".to_string()),
+        ],
+        "{v}"
+    );
+    let row = |i: usize| &v["runs"][i];
+    assert_eq!(row(0)["asker"], "ana", "{v}");
+    assert_eq!(row(0)["for"], "one", "{v}");
+    assert_eq!(row(0)["exit"], 0, "{v}");
+    assert_eq!(row(0)["estimated"].as_f64(), Some(1.0), "{v}");
+    assert_eq!(row(0)["reported"], true, "{v}");
+    assert_eq!(row(1)["reported"], false, "{v}");
+    assert_eq!(row(3)["by"], "bo", "{v}");
+    let left: Vec<(u64, String)> = v["left"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{v}"))
+        .iter()
+        .map(|l| {
+            (
+                l["id"].as_u64().unwrap(),
+                l["why"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(left, [(4, "until".to_string())], "{v}");
+    let held: Vec<u64> = v["held"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(held, [4], "{v}");
+    let text = at(&p, MORNING, &["queue", "summary"]).stdout;
+    for want in [
+        "the window night, opened 2031-03-05 00:05",
+        "#1 ci for \"one\", asked by ana",
+        "attempt 2",
+        "stopped by bo",
+        "reported",
+        "left:",
+        "#4 ci for \"four\": left unrun (until)",
+        "still held:",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    assert_eq!(
+        json_at(
+            &p,
+            MORNING,
+            &["queue", "summary", "--on", "2031-03-05"],
+            &[]
+        ),
+        v
+    );
+    let before = json_at(
+        &p,
+        MORNING,
+        &["queue", "summary", "--on", "2031-03-04"],
+        &[],
+    );
+    assert_eq!(before["runs"].as_array().map(Vec::len), Some(0), "{before}");
+    let o = at(&p, MORNING, &["queue", "summary", "--on", "2031-03-06"]);
+    assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("not opened"), "{}", o.stderr);
+}
+
+/// Seconds since the epoch of a time on the night of 2031-03-05 in UTC
+/// (`2031-03-05T00:40:00Z`), as the events keep it.
+fn epoch_of(iso: &str) -> f64 {
+    // 2031-03-05T00:00:00Z: 22,343 days after 1970-01-01.
+    let midnight = 22_343.0 * 86_400.0;
+    let hm = iso
+        .strip_prefix("2031-03-05T")
+        .and_then(|t| t.strip_suffix(":00Z"))
+        .expect("a time of that night");
+    let (h, m) = hm.split_once(':').expect("HH:MM");
+    midnight + h.parse::<f64>().unwrap() * 3600.0 + m.parse::<f64>().unwrap() * 60.0
+}
+
+/// A mark this lt does not know (a later lt's), or a line it cannot read, is passed over: the
+/// run's state is read from its events alone, and the marks it knows still count.
+#[test]
+fn a_mark_this_lt_does_not_know_changes_nothing() {
+    let p = project(NIGHT);
+    hold_for(&p, "ana", "a", "true");
+    let o = at(&p, &NIGHT_AT("00:10"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let path = p.state_dir().join("held/1/marks.jsonl");
+    std::fs::write(
+        &path,
+        "{\"mark\": \"pinned\", \"t\": 1, \"attempt\": 1}\nnot json\n",
+    )
+    .unwrap();
+    let v = json_at(&p, MORNING, &["queue", "mine", "--asker", "ana"], &[]);
+    assert_eq!(v["runs"][0]["state"], "ended", "{v}");
+    assert_eq!(v["runs"][0]["unseen"], true, "{v}");
+    assert_eq!(
+        json_at(&p, MORNING, &["queue", "show", "1"], &[])["state"],
+        "ended"
+    );
+    p.ok(&["queue", "ack", "1"]);
+    let v = json_at(&p, MORNING, &["queue", "mine", "--asker", "ana"], &[]);
+    assert_eq!(v["runs"][0]["unseen"], false, "{v}");
+}
+
+/// With held runs turned off, the marks still read and write what is there, as `show` and
+/// `cancel` do: they hold and start nothing.
+#[test]
+fn with_held_runs_off_the_marks_still_work() {
+    let p = project(NIGHT);
+    hold_for(&p, "ana", "a", "true");
+    let o = at(&p, &NIGHT_AT("00:10"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    p.write(
+        "linear-time.toml",
+        &format!("root = true\n{NIGHT}[queue.held]\nenabled = false\n"),
+    );
+    p.ok(&["allow", "--yes"]);
+    p.write("r.md", "fine\n");
+    for args in [
+        &["queue", "report", "1", "r.md"][..],
+        &["queue", "report", "1"][..],
+        &["queue", "mine", "--asker", "ana"][..],
+        &["queue", "ack", "1"][..],
+        &["queue", "summary"][..],
+    ] {
+        let o = at(&p, MORNING, args);
+        assert_eq!(o.code, 0, "{args:?}: {}{}", o.stdout, o.stderr);
+    }
+}
+
+/// After an acknowledgement, a retry that never reaches its next start (cancelled before it,
+/// or left for good at it) is over again, and unseen: a mark is of the attempt the run's outcome
+/// is, not of its last start.
+#[test]
+fn an_ack_does_not_cover_a_retry_cancelled_before_it_started() {
+    let p = project(NIGHT);
+    hold_for(&p, "ana", "a", "true");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    p.ok(&["queue", "ack", "1"]);
+    let o = at(&p, MORNING, &["queue", "retry", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(&p, MORNING, &["queue", "cancel", "1", "--by", "bo"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let v = json_at(
+        &p,
+        MORNING,
+        &["queue", "mine", "--asker", "ana", "--unseen"],
+        &[],
+    );
+    assert_eq!(ids(&v), [1], "{v}");
+    assert_eq!(v["runs"][0]["attempt"], 2, "{v}");
+    let o = at(&p, MORNING, &["queue", "ack", "1"]);
+    assert!(
+        o.stdout.contains("#1 acknowledged"),
+        "{}{}",
+        o.stdout,
+        o.stderr
+    );
+    let m = marks(&p, 1);
+    assert_eq!(m.len(), 2, "{m:?}");
+    assert_eq!(m[1]["attempt"], 2, "{m:?}");
+}
+
+/// The same for a retry whose next start finds its directory gone: it leaves for good, and the
+/// asker has news.
+#[test]
+fn an_ack_does_not_cover_a_retry_left_for_good() {
+    let p = project(NIGHT);
+    let sub = p.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let o = p.run_at(
+        &sub,
+        &[
+            "queue", "hold", "--for", "in sub", "--asker", "ana", "ci", "--", "true",
+        ],
+        None,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    p.ok(&["queue", "ack", "1"]);
+    let o = at(&p, MORNING, &["queue", "retry", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    std::fs::remove_dir(&sub).unwrap();
+    let o = at(&p, NEXT_NIGHT, &["queue", "drain"]);
+    assert!(o.stdout.contains("#1 left"), "{}{}", o.stdout, o.stderr);
+    let v = json_at(
+        &p,
+        NEXT_NIGHT,
+        &["queue", "mine", "--asker", "ana", "--unseen"],
+        &[],
+    );
+    assert_eq!(ids(&v), [1], "{v}");
+    assert_eq!(v["runs"][0]["state"], "left", "{v}");
+    let o = at(&p, NEXT_NIGHT, &["queue", "ack", "1"]);
+    assert!(
+        o.stdout.contains("#1 acknowledged"),
+        "{}{}",
+        o.stdout,
+        o.stderr
+    );
+}

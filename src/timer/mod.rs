@@ -258,8 +258,9 @@ impl Leave {
     }
 }
 
-/// A held run's starter's last word before its command starts: why it must not, or nothing.
-pub type LastWord = Box<dyn FnMut() -> Option<Leave>>;
+/// A held run's starter's last word before its command starts, given the estimate it starts
+/// with (minutes; None where there is none): why it must not, or nothing.
+pub type LastWord = Box<dyn FnMut(Option<f64>) -> Option<Leave>>;
 
 /// What a held run's starter is told of its command's process group: its number, and when its
 /// leader started.

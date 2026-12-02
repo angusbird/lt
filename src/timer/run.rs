@@ -151,7 +151,7 @@ impl Timer {
         };
         // Its turn come, a held run's starter has the last word before the command starts.
         if let Some(mut before) = self.starter.before.take()
-            && let Some(leave) = before()
+            && let Some(leave) = before(e.as_ref().map(|e| e.minutes))
         {
             let now = self.clock.epoch();
             let (class, group, since) = match waiting {

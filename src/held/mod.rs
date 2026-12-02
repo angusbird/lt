@@ -29,6 +29,7 @@ pub mod commands;
 pub mod defer;
 pub mod doctor;
 pub mod drain;
+pub mod marks;
 pub mod notes;
 pub mod plan;
 #[cfg(test)]
@@ -150,7 +151,7 @@ pub struct Event {
     pub t: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
-    /// What else the event says (`running`'s `pid`; `group`'s `pgid` and `pgid_start`;
+    /// What else the event says (`running`'s `pid` and `estimated`; `group`'s `pgid` and `pgid_start`;
     /// `ended`'s `exit`, `minutes` and `lost`; `left`'s `why`, `opening` and `error`), kept
     /// whole so a reader passes nothing over.
     #[serde(default, flatten)]

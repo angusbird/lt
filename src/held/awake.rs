@@ -197,8 +197,8 @@ pub fn after(
     let words = super::run_dir(&super::dir_in(state), n)
         .ok()
         .map(|d| d.join("keeper.log"));
-    Box::new(move || {
-        let leave = word();
+    Box::new(move |estimated| {
+        let leave = word(estimated);
         if leave.is_none() {
             keep(n, window.as_deref(), words.as_deref());
         }

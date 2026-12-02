@@ -383,10 +383,14 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                         | QueueCmd::Drain { .. }
                         | QueueCmd::Notes { .. }
                         | QueueCmd::Log { .. }
+                        | QueueCmd::Report { .. }
+                        | QueueCmd::Mine { .. }
+                        | QueueCmd::Ack { .. }
+                        | QueueCmd::Summary { .. }
                 )
             {
                 crate::bail!(
-                    "--queue NAME is no word of hold, held, show, notes, cancel, retry, drain or log: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
+                    "--queue NAME is no word of hold, held, show, notes, cancel, retry, drain, log, report, mine, ack or summary: held runs are [queue]'s alone (a held run waits its turn in the queue its class names when it starts)"
                 );
             }
             // The waiter and its unit read no configuration: each checkout is asked by a reader.
@@ -521,6 +525,26 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     let c = config::load(true)?;
                     crate::held::drain::cmd_log(&c, &id)?;
                 }
+                #[cfg(feature = "held")]
+                QueueCmd::Report { id, file, by } => {
+                    let c = config::load(true)?;
+                    crate::held::marks::cmd_report(&c, &id, file.as_deref(), by.as_deref())?;
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Mine { unseen, asker } => {
+                    let c = config::load(true)?;
+                    crate::held::marks::cmd_mine(&c, asker.as_deref(), unseen, json)?;
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Ack { id, by } => {
+                    let c = config::load(true)?;
+                    crate::held::marks::cmd_ack(&c, &id, by.as_deref())?;
+                }
+                #[cfg(feature = "held")]
+                QueueCmd::Summary { window, on } => {
+                    let c = config::load(true)?;
+                    crate::held::marks::cmd_summary(&c, window.as_deref(), on.as_deref(), json)?;
+                }
                 #[cfg(not(feature = "held"))]
                 QueueCmd::Hold { .. }
                 | QueueCmd::Held { .. }
@@ -529,7 +553,11 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                 | QueueCmd::Retry { .. }
                 | QueueCmd::Drain { .. }
                 | QueueCmd::Notes { .. }
-                | QueueCmd::Log { .. } => crate::bail!("{}", args::NO_HELD),
+                | QueueCmd::Log { .. }
+                | QueueCmd::Report { .. }
+                | QueueCmd::Mine { .. }
+                | QueueCmd::Ack { .. }
+                | QueueCmd::Summary { .. } => crate::bail!("{}", args::NO_HELD),
             }
         }
         Cmd::Config {

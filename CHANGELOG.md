@@ -75,6 +75,14 @@ keeps are what a version number promises.
   the class it named; a run with no kind is held with none. `lt config --for` says whether
   `defer` would hold a run now. A run is deferred only where every linear-time file that
   applies to it is allowed (or there is none); otherwise it goes now, naming the file.
+- **Handing a held run over:** `lt queue report N FILE [--by NAME]` keeps a watcher's account
+  of a run that is over (whole, readable by you alone, one a run; `lt queue report N` prints
+  it), `lt queue mine [--unseen] [--asker NAME]` lists the runs an asker asked for and how each
+  stands (its exit, how long it took against its estimate, its report's first lines), `lt queue
+  ack N` marks one read until a retry of it is over, and `lt queue summary [--window W] [--on
+  DATE]` gives one opening's account: each run started in it, what was left and why, and what
+  is still held. Who asks is `--asker`, else `LINEAR_TIME_ASKER`, which `hold` and a deferral
+  keep too. A held run's start keeps the estimate it was made with on its `running` line.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

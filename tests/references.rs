@@ -47,6 +47,10 @@ const NOT_OURS: &[(&str, &str)] = &[
         "the lock of `lt queue drain --wait`, which lt makes in the user's state",
     ),
     (
+        "report.md",
+        "a held run's report, which lt keeps in the run's directory in the user's state",
+    ),
+    (
         "notes.md",
         "a held run's notes, which lt keeps in the run's directory in the user's state (and the file `lt stamp` fills in the README's example)",
     ),
