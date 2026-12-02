@@ -60,7 +60,8 @@ pub fn own_var(name: &str) -> Option<String> {
 // The clock and the stamps.
 pub mod clock;
 pub mod stamp;
-// The timer and its record.
+// The timer and its record, and waiting on a run.
+pub mod awaiting;
 pub mod timer;
 // The queue and the shims.
 #[cfg(feature = "held")]

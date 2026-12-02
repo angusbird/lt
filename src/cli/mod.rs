@@ -18,8 +18,8 @@ pub use args::NO_ISSUES;
 #[cfg(all(feature = "issues", not(feature = "sql")))]
 pub use args::NO_SQL;
 pub use args::{
-    BackgroundFlags, ConfigCmd, LevelArgs, LogCmd, ModelCmd, QueueCmd, QueueFlags, ShimOpts,
-    ShimsCmd, StateCmd, Which,
+    AwaitUntil, BackgroundFlags, ConfigCmd, LevelArgs, LogCmd, ModelCmd, QueueCmd, QueueFlags,
+    ShimOpts, ShimsCmd, StateCmd, Which,
 };
 use args::{Cli, Cmd};
 #[cfg(feature = "issues")]
@@ -221,6 +221,31 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             background.ask(),
         )?,
         Cmd::Stats { kind } => timer::cmd_stats(kind.as_deref())?,
+        Cmd::Await {
+            runs,
+            until,
+            max,
+            past,
+            any: _,
+            all,
+            last: _,
+            kind,
+            id,
+            status,
+            json,
+        } => {
+            return crate::awaiting::cmd_await(&crate::awaiting::Ask {
+                runs,
+                kinds: kind,
+                ids: id,
+                until,
+                max,
+                past,
+                all,
+                status,
+                json,
+            });
+        }
         Cmd::Add {
             kind,
             minutes,

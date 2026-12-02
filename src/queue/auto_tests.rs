@@ -90,6 +90,8 @@ fn t(id: &str, class: &str, expected: f64, started: Option<f64>, f: Option<LoadF
         pgid_start: None,
         background: false,
         load_share: None,
+        run: None,
+        root: None,
     }
 }
 

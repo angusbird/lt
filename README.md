@@ -91,6 +91,7 @@ agent) is [Set up a project](https://github.com/birdbree/lt/blob/v1.0.0/docs/set
 | `now` | `lt now time` | The time now in the project's zone: `date`, `time`, `datetime` (the default) or `iso`. |
 | `run` | `lt run test -- cargo test` | Says how long it should take, runs the command, keeps how long it took. Its exit status is the command's. `--queue` waits its turn; see [the queue](https://github.com/birdbree/lt/blob/v1.0.0/docs/queue/README.md). |
 | `queue` | `lt queue` | What is running and waiting in each queue; `wait` blocks until a class could start, `leave` takes your tickets out; `hold` keeps a run for a window later, `held` shows what is held with its plan, `show` and `cancel` one held run. |
+| `await` | `lt await ci` | Sleeps until a run ends, reaches its estimate (`--until`), or starts, and says why it woke, in a line and by its exit; see [waiting on a run](https://github.com/birdbree/lt/blob/v1.0.0/docs/await.md). |
 | `estimate` | `lt estimate test` | How long a run of `test` will take, and when it would end if started now. `-- <command>` estimates a call by its words; `--explain` says how the answer was made; `--json` and `--bare` are for scripts. |
 | `stats` | `lt stats` | Each kind's runs: how many, the median time, the shortest and longest, how far the estimates were off. |
 | `add` | `lt add deploy 42` | Keeps a run that was not timed (42 minutes, ending now). |
@@ -125,6 +126,7 @@ kept, so `ls` and `git status` through a shim leave no trace. A named kind is al
 | Subject | Where |
 | --- | --- |
 | Set up a project: the zone, shims, a tracker, `.gitignore`, your agent | [setup](https://github.com/birdbree/lt/blob/v1.0.0/docs/setup.md) |
+| Waiting on a run: `lt await` | [await](https://github.com/birdbree/lt/blob/v1.0.0/docs/await.md) |
 | Every placeholder, its forms and how it fails | [placeholders](https://github.com/birdbree/lt/blob/v1.0.0/docs/placeholders.md) |
 | How an estimate is made, and how far to trust it | [estimates](https://github.com/birdbree/lt/blob/v1.0.0/docs/estimates.md) |
 | Shims: programs timed at every call | [shims](https://github.com/birdbree/lt/blob/v1.0.0/docs/shims.md) |

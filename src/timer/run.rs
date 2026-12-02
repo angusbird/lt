@@ -67,11 +67,20 @@ impl Timer {
             label,
             note,
             estimate: e,
-            queue,
+            mut queue,
             background,
             ..
         } = self.plan(kind, command, units, note, ask, depth);
         let kind = kind.as_deref();
+        // Its ticket names the run and its checkout, so `lt await` finds it while it waits.
+        if let Some(crate::queue::Prep::Queued(p)) = &mut queue {
+            p.me.run = Some(id.clone());
+            p.me.root = Some(
+                crate::state::real_root(&self.config.root)
+                    .display()
+                    .to_string(),
+            );
+        }
         // What a run that leaves without running keeps of itself (its `left` line).
         let waiting = match &queue {
             Some(crate::queue::Prep::Queued(p)) => {
@@ -137,7 +146,7 @@ impl Timer {
                 }
                 if let (Some(why), Some((class, group, since))) = (why, waiting) {
                     let now = self.clock.epoch();
-                    let mut left = json!({"event": "left", "kind": label, "class": class, "group": group,
+                    let mut left = json!({"event": "left", "id": id, "kind": label, "class": class, "group": group,
                         "why": why, "waited_minutes": round2((now - since) / 60.0), "t": round1(now)});
                     if let Some(o) = left.as_object_mut() {
                         o.extend(held.clone());
@@ -158,7 +167,7 @@ impl Timer {
                 Some((class, group, since)) => (json!(class), group, since),
                 None => (Value::Null, None, now),
             };
-            let mut left = json!({"event": "left", "kind": label, "class": class, "group": group,
+            let mut left = json!({"event": "left", "id": id, "kind": label, "class": class, "group": group,
                 "why": leave.why, "waited_minutes": round2((now - since) / 60.0), "t": round1(now)});
             if let Some(o) = left.as_object_mut() {
                 o.extend(held.clone());
@@ -176,8 +185,14 @@ impl Timer {
             label.clone()
         };
         match speech {
-            Speech::Stdout => speak(true, &self.say(&said_as, e.as_ref())),
-            Speech::Stderr { before: true, .. } => speak(false, &self.say(&said_as, e.as_ref())),
+            Speech::Stdout => speak(
+                true,
+                &format!("{} (run {id})", self.say(&said_as, e.as_ref())),
+            ),
+            Speech::Stderr { before: true, .. } => speak(
+                false,
+                &format!("{} (run {id})", self.say(&said_as, e.as_ref())),
+            ),
             _ => {}
         }
         let seen = self.features(&shown, &sig, kind);
@@ -308,6 +323,11 @@ impl Timer {
                 Err(why) if !quiet => speak(false, &format!("lt run: not kept ({why})")),
                 Err(_) => {}
                 Ok(()) => {
+                    // Its end beside its start too, with its exit: what `lt await` reads.
+                    let _ = self.append(
+                        &json!({"event": "end", "id": id, "exit": code, "t1": round1(t1)}),
+                        "starts",
+                    );
                     self.after_kept(quiet);
                     if !matches!(speech, Speech::Stderr { .. }) {
                         self.records = None;
@@ -315,8 +335,10 @@ impl Timer {
                     }
                 }
             }
-        } else if let Err(why) = self.append(&json!({"event": "end", "id": id}), "starts")
-            && !quiet
+        } else if let Err(why) = self.append(
+            &json!({"event": "end", "id": id, "exit": code, "t1": round1(self.clock.epoch())}),
+            "starts",
+        ) && !quiet
         {
             // Not kept for being short (under `min_seconds`): its start closed, so no reader takes it for a run
             // started and gone.

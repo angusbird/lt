@@ -16,6 +16,8 @@ a key in no row applies at once:
 | File | Key | Held back where | Because it |
 | --- | --- | --- | --- |
 | config | `data.dir` | it leads outside the project | keeps the record outside the project |
+| config | `await.max` | it is larger than a farther level's, else the built-in | lets `lt await` sleep longer than a farther level does |
+| config | `await.past` | it goes on past the estimate at all | lets `lt await` sleep past a run's estimate |
 | config | `timer.log.redact.NAME` | it changes what a farther level set | changes a pattern a farther level set to keep words out of the record |
 | config | `timer.log.keep_bytes` | it is larger than a farther level's, else the built-in | keeps a larger record than a farther level does, and reads a larger archive of it |
 | config | `timer.model.share` | always | puts this project's command lines beside others' in the user's model |

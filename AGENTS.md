@@ -46,7 +46,11 @@ status 75: try it again later. One that exits with 79 was taken out of the queue
 queue leave` (yours or someone else's) and did not run. To take your own waiting runs out,
 `lt queue leave --group "$LINEAR_TIME_GROUP"` where that group is yours alone, or `--pid N` with the
 number `lt queue` shows: each of your commands runs in a shell of its own, so the default (the
-same shell's) does not reach them. What nothing waits on (a check after a merge) can go with
+same shell's) does not reach them. To wait for a run you started, sleep on `lt await` (the last run started here), `lt await K`
+or `lt await ID` (the id ends `lt run`'s first line) rather than polling or guessing a sleep:
+it wakes at the run's estimated end, or as soon as it ends; exit 0 it ended (the run's own
+exit is in its line), 75 still going past its estimate, 77 it left the queue unrun. What
+nothing waits on (a check after a merge) can go with
 `--background`, so it yields to the rest; ask its estimate with `lt estimate K --background`.
 
 **Read issues and pull requests through the copy.** `lt issue view N` (with every comment),

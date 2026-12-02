@@ -1086,6 +1086,18 @@ const STARTED_BARE: &[(&str, &str, usize, &str)] = &[
         "looking for a process left behind: reads the process table, writes nothing",
     ),
     (
+        "await.rs",
+        "\"kill\"",
+        1,
+        "ends a run's command's group outright: reads nothing",
+    ),
+    (
+        "await.rs",
+        "\"sleep\"",
+        3,
+        "a process to stand for a run: reads nothing",
+    ),
+    (
         "queue.rs",
         "\"sleep\"",
         1,

@@ -195,6 +195,21 @@ pub const CONFIG: &[Rule] = &[
         "how much of the record an estimate reads",
     ),
     rule(
+        "await.max",
+        More,
+        "lets `lt await` sleep longer than a farther level does",
+    )
+    .unit(Seconds)
+    .default(|| Lit::Num(crate::awaiting::MAX)),
+    rule(
+        "await.past",
+        Test(
+            crate::awaiting::past_goes_on,
+            "it goes on past the estimate at all",
+        ),
+        "lets `lt await` sleep past a run's estimate",
+    ),
+    rule(
         "timer.log.redact.*",
         Changed,
         "changes a pattern a farther level set to keep words out of the record",

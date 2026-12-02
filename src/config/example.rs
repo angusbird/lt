@@ -131,6 +131,12 @@ min_seconds = 12
 # level = 6             # deflate's 0 to 9
 # search = true         # whether `lt issue search` reads archived items without --archived
 
+# [await]
+# `lt await`: the longest it sleeps on a run, and how far past the run's estimate it goes on
+# before waking (a duration, or a share of the estimate).
+# max = "4 h"
+# past = "20%"
+
 # [queue]
 # Runs that wait their turn, so several agents on one machine do not start heavy runs at
 # once. A run queues by `lt run --queue`, by a shim's `queue` key, or by a class below where

@@ -247,6 +247,8 @@ pub fn prepare(qs: &Queues, clock: &Clock, req: &Request) -> Prep {
         pgid_start: None,
         background: false,
         load_share: None,
+        run: None,
+        root: None,
     };
     Prep::Queued(Box::new(Prepared {
         conf: conf.clone(),
@@ -607,6 +609,12 @@ impl Said {
         let every = matches!(conf.say, Say::Every(s) if waited - self.at >= s);
         if self.shape.as_deref() == Some(shape.as_str()) && !moved && !every {
             return;
+        }
+        // Its first line names its run, so a caller can await it by id.
+        if self.shape.is_none()
+            && let (Some(first), Some(run)) = (lines.first_mut(), &me.run)
+        {
+            first.push_str(&format!(" (run {run})"));
         }
         for l in lines {
             eprintln!("{l}");

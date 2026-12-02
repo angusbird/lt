@@ -69,6 +69,7 @@ fn the_examples_defaults_are_the_defaults() {
         "timer.log.build_dirs",
         "issues.default",
         "queue.group",
+        "await.past",
     ];
     // Tables of examples only: a tracker, a class, a redaction, a view.
     let example_table = |t: &str| {

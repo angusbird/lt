@@ -93,6 +93,8 @@ fn hold_fit(
         pgid_start: None,
         background: false,
         load_share: None,
+        run: None,
+        root: None,
     };
     std::fs::write(
         dir.join(format!("{}.json", t.id)),

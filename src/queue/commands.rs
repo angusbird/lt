@@ -112,10 +112,14 @@ fn status_one(conf: &QueueConf, clock: &Clock, json: bool, held: Option<&str>) -
             })
             .unwrap_or_default();
         println!(
-            "  {state} {} `{}` (pid {}{}{group}) since {}{end}",
+            "  {state} {} `{}` (pid {}{}{}{group}) since {}{end}",
             t.class,
             t.label,
             t.pid,
+            t.run
+                .as_ref()
+                .map(|r| format!(", run {r}"))
+                .unwrap_or_default(),
             if t.exclusive { ", exclusive" } else { "" }.to_string()
                 + if t.background { ", background" } else { "" },
             clock.show(since.min(now), None),

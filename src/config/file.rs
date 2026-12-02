@@ -18,6 +18,16 @@ pub(crate) struct FileT {
     pub(super) trackers: std::collections::BTreeMap<String, TrackerT>,
     pub(super) queue: QueueT,
     pub(super) queues: std::collections::BTreeMap<String, QueueT>,
+    #[serde(rename = "await")]
+    pub(super) await_: AwaitT,
+}
+
+/// `[await]`: how long `lt await` sleeps at most, and how far past a run's estimate.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub(super) struct AwaitT {
+    pub(super) max: Option<String>,
+    pub(super) past: Option<String>,
 }
 
 /// `[queue]`: runs that wait their turn (`crate::queue`).

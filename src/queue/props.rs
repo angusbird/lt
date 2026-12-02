@@ -133,6 +133,8 @@ proptest! {
                         pgid_start: None,
                         background: false,
                         load_share: None,
+                        run: None,
+                        root: None,
                     });
                 }
                 Op::End(i) => {
@@ -215,5 +217,7 @@ fn ticket() -> Ticket {
         pgid_start: None,
         background: false,
         load_share: None,
+        run: None,
+        root: None,
     }
 }

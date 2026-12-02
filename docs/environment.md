@@ -24,7 +24,10 @@ build from); for `lt run`, `lt stamp -- CMD` and the shims, the command's own st
 where it was not found, 128 plus the signal where one ended it); `75` for a run that waited
 its turn as long as `max_wait` allows with `then = "fail"`, and was not run (try again later:
 it is `EX_TEMPFAIL` of `sysexits.h`); `79` for a run taken out of the queue while it waited
-(`lt queue leave`), and not run (`lt`'s own, outside `sysexits.h`'s range).
+(`lt queue leave`), and not run (`lt`'s own, outside `sysexits.h`'s range). `lt await` has
+its own: `0` the run ended (or, with `--status`, the run's own exit), `75` still going past its
+estimate, `124` its `--max` passed, `77` the run will not run, `2` not found
+([waiting on a run](await.md#its-exit)).
 
 **git's variables.** `lt` asks git about the directory it is run in: a `GIT_DIR`,
 `GIT_WORK_TREE` or `GIT_INDEX_FILE` set by a hook or by hand does not redirect it. Its own git

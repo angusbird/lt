@@ -83,6 +83,15 @@ go ahead of others: [trust](trust.md) has the one table of which, when, and why.
 
 What is kept in it, and what of it to commit, is [what is kept](kept.md).
 
+### `[await]`
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `max` | `"4 h"` | the longest `lt await` sleeps on a run, whatever it waits for (`--max`); a longer one from a project's file waits for `lt allow` |
+| `past` | none | how far past a run's estimate `lt await` goes on before waking: a duration or a share of the estimate (`"20%"`) (`--past`); from a project's file, any waits for `lt allow` |
+
+See [waiting on a run](await.md).
+
 ### `[timer]`
 
 | Key | Default | What it does |

@@ -60,6 +60,8 @@ pub struct Config {
     pub model: ModelConf,
     /// `[queue]`: runs that wait their turn.
     pub queue: crate::queue::Queues,
+    /// `[await]`: how long `lt await` sleeps at most, and how far past a run's estimate.
+    pub await_: crate::awaiting::Conf,
     /// The trackers, by name.
     pub trackers: std::collections::BTreeMap<String, Tracker>,
     /// The one `lt issue` uses without `--tracker`.
@@ -190,6 +192,8 @@ impl Config {
         let log = log_of(&f.timer.log, &at, &root)?;
         let model = model_of(&f.timer.model, &at)?;
         let queue = queues_of(&f.queue, &f.queues, &at, &root)?;
+        let await_ = crate::awaiting::Conf::of(f.await_.max.as_deref(), f.await_.past.as_deref())
+            .map_err(|e| Error(format!("{at}: [await] {e}")))?;
         let mut trackers = std::collections::BTreeMap::new();
         for (name, t) in &f.trackers {
             trackers.insert(name.clone(), tracker_of(name, t, &f.issues, &at, &root)?);
@@ -224,6 +228,7 @@ impl Config {
             log,
             model,
             queue,
+            await_,
             trackers,
             default_tracker: f.issues.default,
             levels: crate::levels::Merged::default(),
@@ -273,6 +278,8 @@ impl Config {
         ));
         out.push("[data]".into());
         out.push(format!("dir = {:?}", self.data_dir.display().to_string()));
+        out.push("[await]".into());
+        out.extend(self.await_.lines());
         out.push("[timer]".into());
         out.push(format!("min_seconds = {}", self.min_seconds));
         out.push(format!("stop_grace = {}", self.stop_grace));

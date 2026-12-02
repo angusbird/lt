@@ -110,6 +110,22 @@ A file is filled in place, so `\{{now}}` in it becomes `{{now}}`: stamp a file o
 
 Exit status: 0 filled; 2 a placeholder not filled (or, with --check, one left); with a command, the command's own (127 where it is not found).";
 
+/// When `lt await` wakes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum AwaitUntil {
+    Estimate,
+    Ended,
+    Started,
+}
+
+const AWAIT_HELP: &str = "Sleep until a run ends, reaches its estimate, or starts, and say why it woke: one line (one a run with --all), or --json.
+
+A run is named by its id (any unique beginning of at least 4 characters; `lt run`'s first line ends `(run ID)`, and `lt queue` shows it), by a kind (the run of that kind going or waiting in this checkout, the latest if several), or by nothing (the last run started or queued here, whatever its state). A run of another checkout of yours is found by its id alone.
+
+It starts nothing, stops nothing and writes nothing: it reads what lt keeps of runs going, waiting and ended.
+
+Exit status: 0 the run ended (or was lost: its lt gone with no end kept); with --status, the run's own exit (1 where lost); 75 the estimate (and --past) passed and it is still going; 124 --max passed; 77 it will not run (it left the queue unrun); 2 not found, or words that cannot be read.";
+
 #[derive(Parser)]
 #[command(
     name = "lt",
@@ -188,6 +204,46 @@ pub(super) enum Cmd {
         /// As JSON: one object per queue; for `hold`, its number and its window's plan; for
         /// `held`, the plans; for `show`, the run; for `mine` and `summary`, what they list
         #[arg(long, global = true)]
+        json: bool,
+    },
+    /// Sleep until a run ends, reaches its estimate, or starts; say why it woke
+    #[command(long_about = AWAIT_HELP)]
+    Await {
+        /// A run: its id (or a unique beginning of it), or a kind going or waiting here; none,
+        /// the last run started here
+        #[arg(value_name = "RUN")]
+        runs: Vec<String>,
+        /// When to wake: at the run's estimated end, or sooner if it ends (estimate); only at
+        /// its end (ended); when it starts (started)
+        #[arg(long, value_enum, default_value = "estimate")]
+        until: AwaitUntil,
+        /// The longest the wait lasts, whatever the mode (`[await] max`; built in 4 h)
+        #[arg(long, value_name = "DUR")]
+        max: Option<String>,
+        /// How far past the estimate `estimate` goes on: a duration, or a share of the estimate
+        /// (`20%`) (`[await] past`; built in none)
+        #[arg(long, value_name = "DUR")]
+        past: Option<String>,
+        /// With several runs: wake at the first to end (the default)
+        #[arg(long, conflicts_with = "all")]
+        any: bool,
+        /// With several runs: wake when every one has
+        #[arg(long)]
+        all: bool,
+        /// The last run started here (what naming none does)
+        #[arg(long, conflicts_with_all = ["runs", "kind", "id"])]
+        last: bool,
+        /// A kind, taken as a kind alone (where a name could also be an id's beginning)
+        #[arg(long, value_name = "K")]
+        kind: Vec<String>,
+        /// An id or its beginning, taken as an id alone
+        #[arg(long, value_name = "I")]
+        id: Vec<String>,
+        /// Exit with the run's own exit where it ended (1 where it was lost)
+        #[arg(long)]
+        status: bool,
+        /// As JSON: why it woke, its exit, and each run
+        #[arg(long)]
         json: bool,
     },
     /// How long a run will take, from the runs before, and when it would end if started now

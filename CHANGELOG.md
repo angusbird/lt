@@ -100,6 +100,22 @@ keeps are what a version number promises.
   (or ``unknown field `held` `` with the same list). Its cause is a `[queue.windows.NAME]` or
   `[queue.held]` table that 1.0 does not know. Upgrade, or put the windows in your own file
   (`~/.config/linear-time/config.toml`) until everyone who reads the project's file has 1.1.
+- **Waiting on a run:** `lt await [RUN...]` sleeps until a run ends, reaches its estimate (the
+  default, waking as soon as the run ends where that comes first) or starts (`--until ended`,
+  `estimate`, `started`), and says why it woke in one line (`--json` for an object) and by its
+  exit: 0 ended (`--status`: the run's own exit), 75 still going past its estimate (with a fresh
+  estimate of what is left and what it rests on), 124 `--max` passed, 77 it left the queue
+  unrun, 2 not found. A run is named by its id (a unique beginning will do; another checkout's
+  run of yours by its id alone), by a kind going or waiting here, or by nothing (the last run
+  started here); `--any` (the default) and `--all` for several. `[await] max` (built in 4 h)
+  and `[await] past` (a duration or a share of the estimate) set the defaults of `--max` and
+  `--past`; a longer `max`, or any `past`, from a project's file waits for `lt allow`. It reads
+  what lt keeps and writes nothing; it needs no daemon. See docs/await.md.
+- **A run's id, where a caller can read it:** `lt run`'s first line (its waiting line, where
+  it waits its turn) now ends `(run ID)`, `lt queue` shows `run ID` beside each run, and its
+  ticket keeps `run` and `root` (the checkout's real path), in `lt queue --json` too. The start
+  lines keep an `end` line for every run (with its `exit` and `t1`), and a `left` line keeps the
+  run's `id`. An `[await]` table is refused by lt 1.0, as `[queue.windows]` is above.
 
 ### Changed
 

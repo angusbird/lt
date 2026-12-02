@@ -439,6 +439,14 @@ pub struct Ticket {
     /// a background run, which yields to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load_share: Option<f64>,
+    /// The id of the run it is (as its start line and the record keep it), so `lt await` finds
+    /// a run while it waits; absent on an older lt's ticket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// The real root of the checkout it was started from, so `lt await` finds this checkout's
+    /// waiting runs by kind; absent on an older lt's ticket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
 }
 
 impl Ticket {

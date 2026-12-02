@@ -35,6 +35,8 @@ fn t(id: &str, class: &str, running: bool) -> Ticket {
         pgid_start: None,
         background: false,
         load_share: None,
+        run: None,
+        root: None,
     }
 }
 
