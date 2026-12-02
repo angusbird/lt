@@ -160,6 +160,10 @@ keeps are what a version number promises.
 
 ### Fixed
 
+- `[timer.log] tree_budget_ms` held as it says: a git command that ended past the budget was
+  still read where lt saw it had ended before it looked at the clock, so a budget of 0 could
+  keep `dirty` and `changed_lines`. The budget is now asked first, and a budget of 0 starts no
+  git for the tree at all.
 - A process that had exited, and whose parent had not yet reaped it, was taken for one still
   running wherever lt asks whether a process lives (a run in flight, a waiter in the queue, a
   held run's starter, the leader of a run's process group) until its parent reaped it, which a

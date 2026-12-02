@@ -323,3 +323,32 @@ fn a_group_whose_leader_is_a_zombie_lives_while_a_member_runs() {
     leader.wait().unwrap();
     assert!(lives, "its member still runs");
 }
+
+/// A command that has ended past its deadline is not read: the deadline is asked before the
+/// child is reaped, so how quickly it ended changes nothing. The child here has exited (waited
+/// for without reaping it) before the deadline, already past, is asked.
+#[test]
+fn a_child_ended_past_its_deadline_is_not_read() {
+    use std::process::{Command, Stdio};
+    let child = Command::new("sh")
+        .args(["-c", "echo dirty"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = libc::id_t::try_from(child.id()).unwrap();
+    // SAFETY: waitid with WNOWAIT only waits for the child to exit, leaving it to be reaped.
+    let waited = unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        libc::waitid(
+            libc::P_PID,
+            pid,
+            &raw mut info,
+            libc::WEXITED | libc::WNOWAIT,
+        )
+    };
+    assert_eq!(waited, 0, "the child exited");
+    let past = std::time::Instant::now();
+    assert_eq!(process::read_within(child, past), None);
+}

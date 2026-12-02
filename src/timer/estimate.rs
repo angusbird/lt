@@ -374,6 +374,8 @@ impl Timer {
             }
             f.insert("last_failed".into(), json!(l.exit != Some(0)));
         }
+        // A budget of nothing asks git nothing: the tree's values are left out.
+        let asks_git = log.tree_budget_ms > 0;
         if log.has(Feature::Tree) {
             let deadline =
                 std::time::Instant::now() + std::time::Duration::from_millis(log.tree_budget_ms);
@@ -383,7 +385,8 @@ impl Timer {
                 .rev()
                 .find(|r| same(r) && r.commit.is_some())
                 .and_then(|r| r.commit.clone());
-            if let Some(c) = committed
+            if asks_git
+                && let Some(c) = committed
                 && let Some(stat) = fsutil::git_within(&cwd, &["diff", "--shortstat", &c], deadline)
             {
                 let rx = &*SHORTSTAT;
@@ -399,7 +402,9 @@ impl Timer {
                 f.insert("changed_files".into(), json!(files));
                 f.insert("changed_lines".into(), json!(lines));
             }
-            if let Some(st) = fsutil::git_within(&cwd, &["status", "--porcelain"], deadline) {
+            if asks_git
+                && let Some(st) = fsutil::git_within(&cwd, &["status", "--porcelain"], deadline)
+            {
                 let dirty = st.lines().filter(|l| !l.trim().is_empty()).count();
                 f.insert("dirty".into(), json!(dirty));
             }

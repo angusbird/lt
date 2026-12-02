@@ -212,29 +212,42 @@ pub fn git(dir: &Path, args: &[&str]) -> Option<String> {
 /// As `git`, given until `deadline`: past it the command is stopped and None returned, so a
 /// slow repository never holds a run up.
 pub fn git_within(dir: &Path, args: &[&str], deadline: Instant) -> Option<String> {
-    use std::io::Read;
     use std::process::Stdio;
-    let mut child = own_git(dir)
+    let child = own_git(dir)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    read_within(child, deadline)
+}
+
+/// A child's standard output (piped), trimmed, where it ends well by `deadline`; past it the
+/// child is killed and reaped, and None returned.
+pub(super) fn read_within(mut child: std::process::Child, deadline: Instant) -> Option<String> {
+    use std::io::Read;
     let mut out = child.stdout.take()?;
     // Read as it comes, so a long answer never fills the pipe and stalls git.
     let reader = std::thread::spawn(move || {
         let mut s = String::new();
         out.read_to_string(&mut s).ok().map(|_| s)
     });
+    // The deadline is asked before the child is reaped: one that ended past it is not read,
+    // however soon it is seen to have ended.
     loop {
-        match child.try_wait() {
+        let ended = if Instant::now() < deadline {
+            child.try_wait()
+        } else {
+            Err(std::io::ErrorKind::TimedOut.into())
+        };
+        match ended {
             Ok(Some(status)) => {
                 let text = reader.join().ok().flatten()?;
                 return status.success().then(|| text.trim().to_string());
             }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
-            _ => {
+            Ok(None) => std::thread::sleep(Duration::from_millis(1)),
+            Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
