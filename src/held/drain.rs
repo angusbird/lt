@@ -418,7 +418,25 @@ fn start_claimed(
         with_attempt(more, attempt),
     )?;
     test_point("ended")?;
+    ended_hook(c, state, e, attempt, code);
     Ok(code)
+}
+
+/// The hook of an attempt its starter ended: `stopped` where a `cancel --running` came first.
+fn ended_hook(c: &Config, state: &Path, e: &Entry, attempt: Option<u64>, code: i32) {
+    let stopped = super::read(state, e.run.id)
+        .ok()
+        .flatten()
+        .is_some_and(|now| {
+            super::attempt_lines(&now.events, attempt)
+                .iter()
+                .any(|ev| ev.event == "stopped")
+        });
+    let end = super::hook::End {
+        state: if stopped { "stopped" } else { "ended" },
+        exit: Some(i64::from(code)),
+    };
+    super::hook::on_end(c, state, e, attempt, &end);
 }
 
 /// What the record's lines of a held run keep of it: its number, window, how long it was held
@@ -597,6 +615,11 @@ fn leave_for_good(
             "t": (now * 10.0).round() / 10.0, "held": e.run.id, "window": e.run.window});
         crate::timer::Timer::new(c.clone())?.append(&line, "starts")?;
     }
+    let end = super::hook::End {
+        state: "left",
+        exit: None,
+    };
+    super::hook::on_end(c, state, e, k, &end);
     Ok(format!(
         "{} left: its directory {} {words}; hold it again from where it should run",
         e.tag(),
@@ -656,6 +679,9 @@ pub fn cmd_drain(c: &Config, only: Option<&str>) -> Result<i32> {
     let state = crate::state::ensure(&c.root)?;
     super::drain_under(&state, super::config_here().as_deref())?;
     changed_since_allowed(c)?;
+    if let Some(f) = super::hook::held_back(c) {
+        eprintln!("lt: {}", super::hook::held_back_words(f));
+    }
     let clock = c.clock()?;
     let ws: Vec<&Window> = match only {
         Some(_) => vec![super::commands::window(c, only)?],
@@ -714,7 +740,7 @@ pub(super) fn left_in(e: &Entry, o: Opening) -> bool {
 /// again (its claim set aside, `left` why `failed`), so it runs once; one whose command started
 /// and has no `ended` is left alone while its process group still runs, and ended as lost,
 /// once, after (it may have run, so it is never run again).
-fn settle_gone(state: &Path, e: &Entry, cl: &Claim, now: f64) -> Result<()> {
+fn settle_gone(c: &Config, state: &Path, e: &Entry, cl: &Claim, now: f64) -> Result<()> {
     if e.state != State::Running {
         let why = format!(
             "its starter (pid {}) was gone before the command started",
@@ -744,6 +770,11 @@ fn settle_gone(state: &Path, e: &Entry, cl: &Claim, now: f64) -> Result<()> {
         e.tag(),
         cl.pid
     );
+    let end = super::hook::End {
+        state: "lost",
+        exit: None,
+    };
+    super::hook::on_end(c, state, e, cl.attempt, &end);
     Ok(())
 }
 
@@ -781,7 +812,7 @@ fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<D
                 cl.host
             ));
         } else if !cl.lives() {
-            settle_gone(state, e, &cl, now)?;
+            settle_gone(c, state, e, &cl, now)?;
         }
     }
     let startable = |state: &Path| -> Result<Vec<Entry>> {
@@ -822,6 +853,7 @@ fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<D
 /// exited, said; whether it failed. A run another starter claimed meanwhile was not started
 /// here, and is no failure; one that left the queue unrun is held for the next opening.
 fn said_after(
+    c: &Config,
     state: &Path,
     id: u64,
     child: u32,
@@ -833,6 +865,10 @@ fn said_after(
         println!("#{id} is gone from the held runs");
         return Ok(true);
     };
+    // Its hook's failure, which its starter said only to the run's log.
+    if let Some(w) = super::hook::said_after(state, &e) {
+        eprintln!("lt: {w}");
+    }
     let cl = claim_of(state, id);
     // The claim this drain's child made, still in place or set aside since (a retry, say).
     let Some(mine) = claim_by(state, id, child) else {
@@ -910,7 +946,7 @@ fn said_after(
         _ => {
             // Its starter exited without a word in the history (killed, say).
             if let Some(cl) = cl.filter(|cl| cl.pid == child && !cl.holds()) {
-                settle_gone(state, &e, &cl, clock.epoch())?;
+                settle_gone(c, state, &e, &cl, clock.epoch())?;
             } else {
                 println!("{} not started: exit {code}", e.tag());
             }
@@ -961,7 +997,15 @@ fn run_window(
                     use std::os::unix::process::ExitStatusExt;
                     128 + st.signal().unwrap_or(0)
                 });
-                failed |= said_after(state, e.run.id, child.id(), code, began.elapsed(), clock)?;
+                failed |= said_after(
+                    conf,
+                    state,
+                    e.run.id,
+                    child.id(),
+                    code,
+                    began.elapsed(),
+                    clock,
+                )?;
             } else {
                 i += 1;
             }

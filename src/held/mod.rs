@@ -29,6 +29,7 @@ pub mod commands;
 pub mod defer;
 pub mod doctor;
 pub mod drain;
+pub mod hook;
 pub mod marks;
 pub mod notes;
 pub mod plan;

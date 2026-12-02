@@ -4966,3 +4966,487 @@ fn an_ack_does_not_cover_a_retry_left_for_good() {
         o.stderr
     );
 }
+
+// ------------------------------------------------------------------ handing over: the hook
+
+/// A fake hook: each argument on a line, then its depth and working directory, then `--`, all
+/// appended to `hooked` where it runs.
+const HOOK: &str = "{ for a in \"$@\"; do printf '%s\\n' \"$a\"; done; echo \"depth=$LINEAR_TIME_DEPTH\"; echo \"cwd=$(pwd -P)\"; echo --; } >> hooked";
+
+/// A project whose `[queue.held] on_end` is the fake hook `script` (in `bin/hook`) with these
+/// arguments (TOML strings, after the program), allowed, with five runs of `ci` in its record.
+fn hooked_project(args: &str, script: &str) -> Project {
+    let p = Project::new(None);
+    let bin = common::programs(&p.path(), &[("hook", script)]);
+    p.write(
+        "linear-time.toml",
+        &format!(
+            "root = true\n{NIGHT}[queue.held]\non_end = [{:?}, {args}]\n",
+            bin.join("hook").display().to_string()
+        ),
+    );
+    for _ in 0..5 {
+        p.made_up(MadeUp::kind("ci", 1.0));
+    }
+    p.ok(&["allow", "--yes"]);
+    p
+}
+
+/// Each call of the fake hook: its arguments, then `depth=` and `cwd=`.
+fn hook_calls(p: &Project) -> Vec<Vec<String>> {
+    std::fs::read_to_string(p.path().join("hooked"))
+        .unwrap_or_default()
+        .split("--\n")
+        .filter(|c| !c.is_empty())
+        .map(|c| c.lines().map(String::from).collect())
+        .collect()
+}
+
+/// The `hook` marks of `#n`.
+fn hook_marks(p: &Project, n: u32) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(p.state_dir().join(format!("held/{n}/marks.jsonl")))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|m| m["mark"] == "hook")
+        .collect()
+}
+
+/// `on_end` runs once after each drained run ends, in the checkout's root at depth 1, each
+/// placeholder filled anywhere in an argument and never split (an asker with spaces and quotes
+/// is one argument; none is empty), `{{` a literal brace; what it said in `hook.log`, its exit on
+/// a mark, and `show` says it.
+#[test]
+fn on_end_runs_once_after_a_drained_run_with_each_placeholder_filled_whole() {
+    let p = hooked_project(
+        r#""{id}", "{asker}", "{exit}", "{state}", "{report}", "--to={asker}", "{{id}}""#,
+        HOOK,
+    );
+    hold_for(&p, "ana b 'c'", "a", "exit 3");
+    hold(&p, "b", "true");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 1, "#1 failed: {}{}", o.stdout, o.stderr);
+    let root = format!("cwd={}", p.path().canonicalize().unwrap().display());
+    assert_eq!(
+        hook_calls(&p),
+        [
+            vec![
+                "1",
+                "ana b 'c'",
+                "3",
+                "ended",
+                "",
+                "--to=ana b 'c'",
+                "{id}",
+                "depth=1",
+                root.as_str(),
+            ],
+            vec![
+                "2",
+                "",
+                "0",
+                "ended",
+                "",
+                "--to=",
+                "{id}",
+                "depth=1",
+                root.as_str()
+            ],
+        ],
+    );
+    let m = hook_marks(&p, 1);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0]["hook"], "on_end", "{m:?}");
+    assert_eq!(m[0]["exit"], 0, "{m:?}");
+    assert_eq!(m[0]["attempt"], 1, "{m:?}");
+    assert!(p.state_dir().join("held/1/hook.log").is_file());
+    let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
+    assert!(show.contains("on_end: exit 0"), "{show}");
+    assert_eq!(
+        json_at(&p, MORNING, &["queue", "show", "1"], &[])["state"],
+        "ended"
+    );
+}
+
+/// Whoever writes a run's end runs `on_end`: a start by hand; the starter of a run stopped by
+/// `cancel --running` (`stopped`); a drain that ends a run whose starter is gone (`lost`, no exit).
+#[test]
+fn on_end_runs_after_a_start_by_hand_a_stop_and_a_lost_run() {
+    let p = hooked_project(r#""{id}", "{exit}", "{state}""#, HOOK);
+    hold(&p, "by hand", "true");
+    hold(&p, "stopped", &gated("two"));
+    hold(&p, "lost", "true");
+    let o = at(&p, IN_NIGHT, &["run", "--held-run", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let starter = spawn(&p, IN_NIGHT, &["run", "--held-run", "2"]);
+    until("#2 going", || {
+        events(&p, 2).iter().any(|e| e["event"] == "group")
+    });
+    let o = at(
+        &p,
+        IN_NIGHT,
+        &["queue", "cancel", "2", "--running", "--by", "bo"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    finish(starter);
+    let (pid, start) = gone_pid(&p);
+    going_as(&p, 3, 1, pid, Some(start), None);
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert!(
+        o.stdout.contains("#3 ended as lost"),
+        "{}{}",
+        o.stdout,
+        o.stderr
+    );
+    let calls: Vec<Vec<String>> = hook_calls(&p)
+        .into_iter()
+        .map(|c| c[..3].to_vec())
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            vec!["1", "0", "ended"],
+            vec!["2", calls[1][1].as_str(), "stopped"],
+            vec!["3", "", "lost"],
+        ],
+    );
+}
+
+/// No `on_end` for a `left` that keeps the run held (past `until`: nothing is over for its
+/// asker); one for a run that leaves for good (its directory gone).
+#[test]
+fn on_end_is_not_run_for_a_left_that_keeps_it_held_and_is_for_one_left_for_good() {
+    let p = hooked_project(r#""{id}", "{state}""#, HOOK);
+    hold(&p, "kept", "true");
+    let sub = p.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let o = p.run_at(
+        &sub,
+        &["queue", "hold", "--for", "in sub", "ci", "--", "true"],
+        None,
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let o = at(&p, PAST_UNTIL, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(hook_calls(&p).is_empty(), "{:?}", hook_calls(&p));
+    std::fs::remove_dir(&sub).unwrap();
+    let o = at(&p, NEXT_NIGHT, &["queue", "drain"]);
+    assert!(o.stdout.contains("#2 left"), "{}{}", o.stdout, o.stderr);
+    let calls: Vec<Vec<String>> = hook_calls(&p)
+        .into_iter()
+        .map(|c| c[..2].to_vec())
+        .collect();
+    assert_eq!(calls, [vec!["1", "ended"], vec!["2", "left"]]);
+}
+
+/// `on_end` runs a program, so from a project's file not allowed it waits for `lt allow`
+/// (said, and the run goes as ever); the user's own applies at once.
+#[test]
+fn on_end_from_a_projects_file_waits_for_allow_and_the_users_own_applies() {
+    let p = Project::new(None);
+    let hook = common::programs(&p.path(), &[("hook", HOOK)]).join("hook");
+    p.write(
+        "linear-time.toml",
+        &format!(
+            "root = true\n[queue.held]\non_end = [{:?}, \"project\"]\n",
+            hook.display().to_string()
+        ),
+    );
+    user_level(&p, "", "");
+    for _ in 0..5 {
+        p.made_up(MadeUp::kind("ci", 1.0));
+    }
+    hold(&p, "a", "true");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(hook_calls(&p).is_empty(), "{:?}", hook_calls(&p));
+    let said = format!("{}{}", o.stdout, o.stderr);
+    assert!(
+        said.contains("on_end") && said.contains("lt allow"),
+        "{said}"
+    );
+    user_level(
+        &p,
+        &format!(
+            "[queue.held]\non_end = [{:?}, \"user\"]\n",
+            hook.display().to_string()
+        ),
+        "",
+    );
+    hold(&p, "b", "true");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let calls: Vec<String> = hook_calls(&p).into_iter().map(|c| c[0].clone()).collect();
+    assert_eq!(calls, ["user"]);
+}
+
+/// `on_end` is words, never a string for a shell: refused where it is read as a string, as an
+/// empty list, with a placeholder in its program, with a placeholder lt does not know or one not
+/// closed, and under `[queues.NAME]`.
+#[test]
+fn on_end_is_refused_where_it_cannot_be_run_as_words() {
+    let mut wrong = vec![];
+    for (held, says) in [
+        ("on_end = \"notify {id}\"", "on_end"),
+        ("on_end = []", "on_end"),
+        ("on_end = [\"{asker}\"]", "program"),
+        ("on_end = [\"notify\", \"{nope}\"]", "{nope}"),
+        ("on_end = [\"notify\", \"{id\"]", "on_end"),
+    ] {
+        let p = Project::new(Some(&format!("{NIGHT}[queue.held]\n{held}\n")));
+        let o = p.run(&["queue", "held"], None);
+        if o.code != 2 || !o.stderr.contains(says) {
+            wrong.push(format!("{held}: exit {} {:?}", o.code, o.stderr));
+        }
+    }
+    let p = Project::new(Some("[queues.other.held]\non_end = [\"notify\"]\n"));
+    let o = p.run(&["now"], None);
+    if o.code != 2 || !o.stderr.contains("windows and held runs are [queue]'s") {
+        wrong.push(format!(
+            "[queues.other.held]: exit {} {:?}",
+            o.code, o.stderr
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A hook that fails, or runs past its limit (stopped, its group with it), is said and kept on
+/// its mark, and changes nothing of the run's state or the drain's exit.
+#[test]
+fn a_hook_that_fails_or_runs_past_its_limit_changes_nothing() {
+    let p = hooked_project(r#""{id}""#, "exit 3");
+    hold(&p, "a", "true");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("on_end exited 3"), "{}", o.stderr);
+    assert_eq!(hook_marks(&p, 1)[0]["exit"], 3);
+    assert_eq!(
+        json_at(&p, MORNING, &["queue", "show", "1"], &[])["state"],
+        "ended"
+    );
+    let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
+    assert!(show.contains("on_end: exit 3 (hook.log)"), "{show}");
+
+    let p = hooked_project(r#""{id}""#, "sleep 120 & echo $! > bgpid; wait");
+    hold(&p, "a", "true");
+    let began = Instant::now();
+    let o = at_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "drain"],
+        &[("LT_TEST_HOOK_LIMIT", "1")],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        began.elapsed() < Duration::from_secs(25),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(
+        o.stderr.contains("on_end") && o.stderr.contains("stopped"),
+        "{}",
+        o.stderr
+    );
+    let m = hook_marks(&p, 1);
+    assert_eq!(m[0]["stopped"], true, "{m:?}");
+    assert_eq!(
+        json_at(&p, MORNING, &["queue", "show", "1"], &[])["state"],
+        "ended"
+    );
+    let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
+    assert!(show.contains("on_end: stopped"), "{show}");
+    // Its group with it: the child it started is gone too, not its shell alone (within
+    // seconds; one left is killed here, so a failing run leaves nothing going).
+    let child = std::fs::read_to_string(p.path().join("bgpid")).unwrap();
+    let gone = Instant::now() + Duration::from_secs(5);
+    while alive(&p, &child) && Instant::now() < gone {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = alive(&p, &child);
+    if left {
+        let _ = p.program("kill").args(["-9", child.trim()]).status();
+    }
+    assert!(!left, "the hook's child lives on after its limit");
+}
+
+/// A hook that exits within its limit, leaving a process going in its session: that process is
+/// stopped with its group, and that is said (the drain, the mark, `show`).
+#[test]
+fn what_a_hook_leaves_going_is_stopped_and_said() {
+    let p = hooked_project(
+        r#""{id}""#,
+        "sleep 120 >/dev/null 2>&1 & echo $! > bgpid; exit 0",
+    );
+    hold(&p, "a", "true");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let child = std::fs::read_to_string(p.path().join("bgpid")).unwrap();
+    let gone = Instant::now() + Duration::from_secs(5);
+    while alive(&p, &child) && Instant::now() < gone {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left = alive(&p, &child);
+    if left {
+        let _ = p.program("kill").args(["-9", child.trim()]).status();
+    }
+    assert!(!left, "the hook's child lives on after it");
+    assert!(
+        o.stderr.contains("on_end left processes going"),
+        "{}",
+        o.stderr
+    );
+    let m = hook_marks(&p, 1);
+    assert_eq!(m[0]["left_going"], true, "{m:?}");
+    assert_eq!(m[0]["exit"], 0, "{m:?}");
+    let show = at(&p, MORNING, &["queue", "show", "1"]).stdout;
+    assert!(
+        show.contains("on_end: exit 0; what it left going was stopped"),
+        "{show}"
+    );
+}
+
+/// A drain inside a timed run (`lt run nightly -- lt queue drain`, depth 1) runs its runs'
+/// hooks: only a hook's own variable keeps one from running.
+#[test]
+fn a_drain_inside_a_timed_run_runs_its_hooks() {
+    let p = hooked_project(r#""{id}""#, HOOK);
+    hold(&p, "a", "true");
+    let o = at_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "drain"],
+        &[("LINEAR_TIME_DEPTH", "1")],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let calls: Vec<String> = hook_calls(&p).into_iter().map(|c| c[0].clone()).collect();
+    assert_eq!(calls, ["1"]);
+}
+
+/// A held run started by a drain inside a timed run (`lt run nightly -- lt queue drain`, at
+/// depth one) waits its turn in its class as any drained run does: its starter takes the run's
+/// own variables, depth unset, so the run is no nested run. A run nested in another never
+/// queues; this one is not nested in the drain's.
+#[test]
+fn a_held_run_started_by_a_drain_inside_a_timed_run_waits_its_turn_in_its_class() {
+    let p = project(&format!(
+        "{NIGHT}[queue]\nenabled = true\n[queue.classes.heavy]\nkinds = [\"ci\"]\nat_once = 1\n"
+    ));
+    hold(&p, "a", "true");
+    let o = at_with(
+        &p,
+        IN_NIGHT,
+        &["queue", "drain"],
+        &[("LINEAR_TIME_DEPTH", "1")],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let starts = p.lines("starts");
+    let one = starts
+        .iter()
+        .find(|l| l["held"] == 1 && l["event"] != "left")
+        .unwrap_or_else(|| panic!("no start of #1: {starts:?}"));
+    assert_eq!(one["class"], "heavy", "{one}");
+}
+
+/// No hook from a hook: a held run started from inside one runs, and runs none (by the hook's own
+/// variable), which its mark and `show` say.
+#[test]
+fn no_hook_runs_for_a_run_started_from_a_hook() {
+    let script = format!(
+        "echo \"$1\" >> hooked-ids; if [ \"$1\" = 1 ]; then {:?} run --held-run 2; fi",
+        env!("CARGO_BIN_EXE_lt")
+    );
+    let p = hooked_project(r#""{id}""#, &script);
+    hold(&p, "a", "true");
+    hold(&p, "b", "true");
+    let o = at(&p, IN_NIGHT, &["run", "--held-run", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let ids = std::fs::read_to_string(p.path().join("hooked-ids")).unwrap_or_default();
+    assert_eq!(ids, "1\n");
+    assert_eq!(
+        json_at(&p, MORNING, &["queue", "show", "2"], &[])["state"],
+        "ended"
+    );
+    // Never silent: #2's mark and `show` say why its hook did not run.
+    let m = hook_marks(&p, 2);
+    assert_eq!(m.len(), 1, "{m:?}");
+    let why = m[0]["error"].as_str().unwrap_or_default();
+    assert!(why.contains("#1's on_end"), "{m:?}");
+    let show = at(&p, MORNING, &["queue", "show", "2"]).stdout;
+    assert!(show.contains("on_end: not run"), "{show}");
+}
+
+/// An asker may not begin with `-` (refused where given); and whatever was kept, no argument of
+/// the hook's begins with `-` from a placeholder's value: the hook is not run (said, kept as its
+/// failure), while one that follows other text (`--to={asker}`) is filled.
+#[test]
+fn no_placeholder_value_begins_a_hooks_argument_with_a_dash() {
+    let p = hooked_project(r#""{asker}""#, HOOK);
+    for (args, vars) in [
+        (
+            &[
+                "queue",
+                "hold",
+                "--for",
+                "a",
+                "--asker=-x",
+                "ci",
+                "--",
+                "true",
+            ][..],
+            &[][..],
+        ),
+        (
+            &["queue", "hold", "--for", "a", "ci", "--", "true"][..],
+            &[("LINEAR_TIME_ASKER", "-x")][..],
+        ),
+        (&["queue", "mine", "--asker=-x"][..], &[][..]),
+    ] {
+        let o = at_with(&p, common::NOW, args, vars);
+        assert_eq!(o.code, 2, "{args:?}: {}{}", o.stdout, o.stderr);
+        assert!(o.stderr.contains("begin with"), "{}", o.stderr);
+    }
+    let as_kept = |p: &Project| {
+        hold_for(p, "ana", "a", "true");
+        let at = p.state_dir().join("held/1/run.json");
+        let mut run: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
+        run["asker"] = serde_json::json!("-rf");
+        std::fs::write(&at, run.to_string()).unwrap();
+    };
+    as_kept(&p);
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(hook_calls(&p).is_empty(), "{:?}", hook_calls(&p));
+    assert!(o.stderr.contains("on_end was not run"), "{}", o.stderr);
+    assert!(hook_marks(&p, 1)[0]["exit"].is_null());
+    let q = hooked_project(r#""--to={asker}""#, HOOK);
+    as_kept(&q);
+    let o = at(&q, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(hook_calls(&q)[0][0], "--to=-rf");
+}
+
+/// `lt doctor` warns where `on_end`'s program is not found, and not where it is.
+#[test]
+fn doctor_warns_where_the_hooks_program_is_not_found() {
+    let p = hooked_project(r#""{id}""#, HOOK);
+    let found = doctor_says(&p, common::NOW, "held.windows");
+    assert!(
+        !found
+            .iter()
+            .any(|f| f["what"].as_str().is_some_and(|w| w.contains("on_end"))),
+        "{found:?}"
+    );
+    p.write(
+        "linear-time.toml",
+        &format!("root = true\n{NIGHT}[queue.held]\non_end = [\"/nowhere/hook\", \"{{id}}\"]\n"),
+    );
+    p.ok(&["allow", "--yes"]);
+    let found = doctor_says(&p, common::NOW, "held.windows");
+    assert!(
+        found.iter().any(|f| f["what"]
+            .as_str()
+            .is_some_and(|w| w.contains("on_end's program \"/nowhere/hook\" is not found"))),
+        "{found:?}"
+    );
+}

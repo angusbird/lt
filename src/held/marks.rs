@@ -92,6 +92,42 @@ pub fn read(state: &Path, id: u64) -> Vec<Mark> {
         .collect()
 }
 
+/// Every line of the run's marks that reads as JSON, whatever its mark (a hook's too).
+pub(super) fn raw(state: &Path, id: u64) -> Vec<Value> {
+    let Ok(dir) = dir_of(state, id) else {
+        return vec![];
+    };
+    std::fs::read_to_string(dir.join("marks.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .collect()
+}
+
+/// A mark of another form appended (a hook's).
+pub(super) fn append_value(state: &Path, id: u64, v: &Value) -> Result<()> {
+    fsutil::append_line(&dir_of(state, id)?.join("marks.jsonl"), &v.to_string())
+}
+
+/// An asker is a name, never one that begins with `-`: a hook could read it as an option.
+pub fn asker_ok(a: &str) -> Result<()> {
+    if a.starts_with('-') {
+        bail!("an asker is a name, and may not begin with \"-\" ({a:?})");
+    }
+    Ok(())
+}
+
+/// A deferred run's asker: `LINEAR_TIME_ASKER`, where it is a name an asker may be (one that
+/// begins with `-` is said, and the run held with none).
+pub fn deferral_asker() -> Option<String> {
+    let a = asker_var()?;
+    if let Err(e) = asker_ok(&a) {
+        eprintln!("lt: LINEAR_TIME_ASKER: {e}: the run is held with no asker");
+        return None;
+    }
+    Some(a)
+}
+
 fn append(state: &Path, id: u64, m: &Mark) -> Result<()> {
     let line = serde_json::to_string(m).map_err(|e| Error(e.to_string()))?;
     fsutil::append_line(&dir_of(state, id)?.join("marks.jsonl"), &line)
@@ -343,6 +379,7 @@ pub fn cmd_mine(c: &Config, asker: Option<&str>, unseen: bool, json: bool) -> Re
             "whose runs? give --asker NAME, or set LINEAR_TIME_ASKER: lt does not guess who asks"
         );
     };
+    asker_ok(&who)?;
     let clock = c.clock()?;
     let mut rows = vec![];
     for e in super::list(&c.state_dir)? {

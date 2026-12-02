@@ -294,6 +294,7 @@ are started, in the project's zone. `until` and `end_by` are each the first such
 | `notes` | `"optional"` | whether `lt queue hold` takes `--notes FILE`: `"none"` (refused if given), `"optional"`, `"required"`; from a file not allowed, it waits for `lt allow` where it changes a farther level's. A run held by its class's `defer` holds none, and is not refused for it |
 | `notes_headings` | `[]` | headings a hold's notes must hold (`# TEXT` or `## TEXT`), each with text under it; waits for `lt allow` as `notes` does |
 | `notes_template` | none | a file inside the project, relative to its root, printed by `lt queue notes --template`; a section of it left unchanged in a hold's notes is refused |
+| `on_end` | none | `["PROGRAM", "ARG", ...]`: a program run after each held run's attempt ends (ended, stopped, lost, or left for good), with `{id}`, `{asker}`, `{exit}`, `{state}` and `{report}` filled in its arguments; words, never a shell; it waits for `lt allow` from a project's file ([handing over](queue/held.md#handing-over)) |
 
 What `env` names is written to disk as it is, in a file readable by you alone; so name no
 variable that holds a secret.

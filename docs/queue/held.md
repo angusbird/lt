@@ -355,6 +355,37 @@ running, finds its results when it next looks:
 else, compose nothing those files do not hold, and work with held runs turned off, as `show`
 and `cancel` do.
 
+**A hook, for a project that can tell someone:** `[queue.held] on_end = ["PROGRAM", "ARG", ...]`
+runs once after each attempt of a held run ends, by whatever writes that end: its starter (it
+ended, or was stopped), a drain that finds its starter gone (lost), a start that finds its
+directory gone or leading outside (left), or a `cancel --running` that stopped it with its
+starter gone. Not for a run left unrun and still held (past `until`, say): nothing is over for
+its asker. In its arguments `{id}` is the run's number, `{asker}` who asked (empty where none),
+`{exit}` its exit (empty where none: lost, left, or stopped with no starter), `{state}` one of
+`ended`, `stopped`, `lost` and `left`, and `{report}` the path of a report kept from an earlier
+attempt, if any (this attempt's is written after it ends, so it is never this one's);
+each is filled anywhere in an argument as text, never split or read again, and `{{` and `}}` are
+a literal brace. Its program is fixed (no placeholder). No argument may begin with `-` from a
+value (an asker given as `-rf`, say), so its program never reads one as an option: an asker may
+not begin with `-`, and where an argument would, the hook is not run, and that is said. Never
+put a placeholder inside a shell's string (`["sh", "-c", "notify {asker}"]`): the shell splits
+and reads it, and an asker's words become its code. Give each value as an argument of its own,
+and read it there: `["sh", "-c", "notify \"$1\"", "sh", "{asker}"]`.
+
+It runs in the checkout's root with the environment the held run got and `LINEAR_TIME_DEPTH=1`,
+in a session of its own, its input empty, and is waited for a minute at most. Once it has exited,
+or its minute has passed, its process group is stopped as a run's is (TERM, then KILL after
+`[timer] stop_grace`), and what it left going is said: a hook is no place to start what should
+outlast it; hold a run for that (`lt queue hold`). A drain's next run waits for it. What it says goes to `hook.log` in the run's directory; its exit is kept on a mark, said
+where it failed or was stopped (by the drain, for a run it started), and `show` says it. Nothing
+it does changes the run's state or any exit. A hook is started with `LINEAR_TIME_HOOK` set to its
+run's number, and a held run's end written where that is set (a held run started from inside a
+hook) runs no hook, which its mark and `show` say; a drain inside a timed run (`lt run nightly --
+lt queue drain`) runs its hooks. A starter killed while it waits for its hook leaves the hook
+going with no limit, in its own session, and nothing records its group: stop it by hand. It runs a program, so a project's file not allowed sets it
+for nothing until `lt allow`, and that is said ([trust](../trust.md)); your own applies to every
+checkout's held runs.
+
 **Who asks** is said by `--asker NAME`, else by `LINEAR_TIME_ASKER`: `hold` keeps it where
 `--asker` is not given, a run its class defers keeps it as its asker, and `mine` needs one or
 the other: lt does not guess it from the group or the login. An agent that hands runs over sets

@@ -422,6 +422,11 @@ pub const CONFIG: &[Rule] = &[
         "writes the values of the variables it names to disk with each run held",
     ),
     rule(
+        "queue.held.on_end",
+        Always,
+        "runs a program after each held run's end",
+    ),
+    rule(
         "queue.held.max_retries",
         More,
         "lets an ended run be held again more times than a farther level does",

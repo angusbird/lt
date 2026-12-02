@@ -111,6 +111,7 @@ pub(super) fn queues_of(
         held_notes: notes_asked(q.held.notes.as_deref(), at)?,
         held_notes_headings: q.held.notes_headings.clone().unwrap_or_default(),
         held_notes_template: q.held.notes_template.clone(),
+        held_on_end: on_end(q.held.on_end.as_ref(), at)?,
     })
 }
 
@@ -148,6 +149,13 @@ pub(super) fn no_defer_in(
 }
 
 /// `[queue.held] notes`: whether a hold takes notes, and must.
+/// `[queue.held] on_end`, checked: its words as `queue::on_end` reads them.
+pub(super) fn on_end(words: Option<&Vec<String>>, at: &str) -> Result<Option<Vec<String>>> {
+    let Some(w) = words else { return Ok(None) };
+    crate::queue::on_end::checked(w).map_err(|e| crate::error::Error(format!("{at}: {e}")))?;
+    Ok(Some(w.clone()))
+}
+
 fn notes_asked(v: Option<&str>, at: &str) -> Result<crate::queue::NotesAsked> {
     use crate::queue::NotesAsked;
     Ok(match v {

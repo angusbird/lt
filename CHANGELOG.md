@@ -83,6 +83,13 @@ keeps are what a version number promises.
   DATE]` gives one opening's account: each run started in it, what was left and why, and what
   is still held. Who asks is `--asker`, else `LINEAR_TIME_ASKER`, which `hold` and a deferral
   keep too. A held run's start keeps the estimate it was made with on its `running` line.
+- **A hook at a held run's end:** `[queue.held] on_end = ["PROGRAM", "ARG", ...]` runs once
+  after each attempt of a held run ends (ended, stopped, lost, or left for good), with `{id}`,
+  `{asker}`, `{exit}`, `{state}` and `{report}` filled in its arguments as text, never through a
+  shell and never as an argument that begins with `-`; in the checkout's root, at most a minute,
+  its words in `hook.log` and its exit said by `show`. It changes nothing of the run, waits for
+  `lt allow` from a project's file, and is never run for a run started from a hook. An asker
+  may no longer begin with `-`.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

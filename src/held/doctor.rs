@@ -9,11 +9,15 @@ use crate::fsutil;
 
 pub const CHECKS: &[Check] = &[Check {
     id: "held.windows",
-    looks_at: "runs held for later: which are held, a window passed with runs held, half-written runs, directories left being removed, runs that left for good in the last day, a window that keeps the machine awake with no keeper to do it",
+    looks_at: "runs held for later: which are held, a window passed with runs held, half-written runs, directories left being removed, runs that left for good in the last day, a window that keeps the machine awake with no keeper to do it, a hook whose program is not found",
     faults: &[
         (
             "a window has keep_awake set, and no keeper is to be had here (caffeinate on macOS, systemd-inhibit on Linux, on PATH)",
             "put the keeper on PATH (on Linux, systemd's systemd-inhibit), or set keep_awake = false",
+        ),
+        (
+            "[queue.held] on_end's program is not found here",
+            "put the program on PATH, or name it by its absolute path",
         ),
         (
             "runs are held and nothing drains them by itself (no `lt queue drain --wait` going: a unit of lt's missing, or installed and not loaded)",
@@ -113,6 +117,7 @@ fn windows(ctx: &Ctx) -> Vec<Finding> {
     }
     out.extend(left_for_good(id, &runs, now));
     out.extend(super::awake::doctor(id, c));
+    out.extend(super::hook::doctor(id, c));
     let held: Vec<&Entry> = runs.iter().filter(|e| e.state == State::Held).collect();
     if !held.is_empty() {
         out.push(Finding::info(

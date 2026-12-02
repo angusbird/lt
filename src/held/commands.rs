@@ -164,6 +164,9 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
     }
     let w = window(c, h.window)?;
     let asker = h.asker.map(String::from).or_else(super::marks::asker_var);
+    if let Some(a) = &asker {
+        super::marks::asker_ok(a)?;
+    }
     let notes = h.notes.map(super::notes::read_given).transpose()?;
     super::notes::check(c, notes.as_ref())?;
     let clock = c.clock()?;
@@ -442,6 +445,9 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     if let Some(l) = super::marks::show_line(c, r.id)? {
         println!("  {l}");
     }
+    if let Some(l) = super::hook::show_line(&c.state_dir, &e) {
+        println!("  {l}");
+    }
     if e.state == State::SetAside {
         let by = e
             .events
@@ -689,6 +695,8 @@ fn cancel_running(c: &Config, id: &str, by: Option<&str>) -> Result<i32> {
         }
         (e, claim)
     };
+    // Its starter gone, nothing will write its end: this stop runs its hook once it is stopped.
+    let starter_gone = !claim.lives();
     let stop = stop_going(&claim, super::current_group(&e.events), c.stop_grace);
     for l in &stop.notes {
         eprintln!("lt: {}: {l}", e.tag());
@@ -713,6 +721,14 @@ fn cancel_running(c: &Config, id: &str, by: Option<&str>) -> Result<i32> {
             stop.done.join("; ")
         }
     );
+    if starter_gone {
+        let k = claim.attempt.or_else(|| super::current_attempt(&e.events));
+        let end = super::hook::End {
+            state: "stopped",
+            exit: None,
+        };
+        super::hook::on_end(c, &state, &e, k, &end);
+    }
     Ok(0)
 }
 

@@ -51,6 +51,7 @@ a key in no row applies at once:
 | config | `queue.windows.NAME.keep_awake` | always | starts a program that keeps the machine awake while a held run goes |
 | config | `queue.held.enabled` | it is `true` | turns held runs back on where a farther level turned them off |
 | config | `queue.held.env` | always | writes the values of the variables it names to disk with each run held |
+| config | `queue.held.on_end` | always | runs a program after each held run's end |
 | config | `queue.held.max_retries` | it is larger than a farther level's, else the built-in | lets an ended run be held again more times than a farther level does |
 | config | `queue.held.notes` | it changes what a farther level set | changes what a farther level asks of a held run's notes |
 | config | `queue.held.notes_headings` | it changes what a farther level set | changes what a farther level asks of a held run's notes |

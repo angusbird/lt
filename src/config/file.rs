@@ -60,6 +60,7 @@ pub(super) struct HeldT {
     pub(super) notes: Option<String>,
     pub(super) notes_headings: Option<Vec<String>>,
     pub(super) notes_template: Option<String>,
+    pub(super) on_end: Option<Vec<String>>,
 }
 
 impl HeldT {
@@ -71,6 +72,7 @@ impl HeldT {
             || self.notes.is_some()
             || self.notes_headings.is_some()
             || self.notes_template.is_some()
+            || self.on_end.is_some()
     }
 }
 
