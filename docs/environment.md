@@ -14,7 +14,7 @@ each exit status means.
 | `LINEAR_TIME_GROUP` | the [group](queue/README.md) of every run started from here that names none |
 | `LINEAR_TIME_ASKER` | who asks, where `--asker` is not given: kept by `lt queue hold` and by a run its class defers, and read by `lt queue mine` ([held runs](queue/held.md)) |
 | `LINEAR_TIME_HOOK` | set by lt for a held run's `on_end` hook: the run's number; a held run's end written where it is set runs no hook. Never set it by hand |
-| `LINEAR_TIME_DEPTH` | set by a timed run for what it starts (a nested run never queues); never set it by hand |
+| `LINEAR_TIME_DEPTH` | set by a timed run for what it starts (a nested run never queues, since it could wait on the run it is inside; one asked to, by `--queue` or its shim, says so on standard error once inside that run); never set it by hand |
 | `LINEAR_TIME_LOCK_WAIT` | seconds to wait for the copy's lock, and for another lt's sending of waiting writes before `lt issue pending --drop` or `--made` (60) |
 | `LINEAR_TIME_FAKE_NOW` | an ISO time the clock stands still at, for tests and nothing else (a time set there is a time typed): while it is set nothing is sent to a tracker (a write is refused, one that waits keeps waiting) and `lt run` says its record is written with that time |
 

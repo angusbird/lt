@@ -59,6 +59,12 @@ impl Timer {
         #[cfg(feature = "held")]
         let asked = (kind, note);
         let ask = std::mem::take(&mut self.queue_ask);
+        // Asked to wait its turn (a flag, or its shim's key) where it never does: inside a run.
+        let queue_asked = depth > 0
+            && ask
+                .sel
+                .as_ref()
+                .is_some_and(|s| *s != crate::queue::Sel::Off);
         let Plan {
             shown,
             sig,
@@ -119,6 +125,14 @@ impl Timer {
             )
         {
             return code;
+        }
+        if queue_asked && speaks && nested_not_yet_said(&self.config) {
+            speak(
+                false,
+                &format!(
+                    "lt: {label} does not wait its turn: it is inside another timed run, and a run inside one never queues (it could wait on the run it is inside); it runs now, timed and kept (said once inside that run)"
+                ),
+            );
         }
         if waiting.is_some()
             && speaks
@@ -423,6 +437,39 @@ fn foreground() -> bool {
 
 /// The mark in the checkout's state of what was last said at a run of classes held back.
 const CLASSES_SAID: &str = "classes-said";
+
+/// Where the runs whose nested runs were last told they do not queue are kept: each by its
+/// process group and when that group's leader started, one a line, the newest last.
+const NESTED_SAID: &str = "nested-said";
+
+/// How many outer runs `nested-said` remembers: more than run at once in one checkout.
+const NESTED_KEPT: usize = 16;
+
+/// Whether a nested run asked to queue is the first inside its outer run to say it does not:
+/// the outer run is known by the process group its command was given (lt gives it one of its own
+/// off a terminal; at a terminal's foreground it is the job's), with when its leader started, so
+/// a group number used again is another run. The last `NESTED_KEPT` outer runs told are kept in
+/// the checkout's state, so runs going at once are each told once. Where the leader's start
+/// cannot be read, nothing is kept and it is said each time: a group number alone could be
+/// another run's later. A race may say it twice; it is never left unsaid.
+fn nested_not_yet_said(c: &crate::config::Config) -> bool {
+    // SAFETY: getpgrp only reads this process's group.
+    let group = unsafe { libc::getpgrp() };
+    let Some(started) = u32::try_from(group).ok().and_then(fsutil::process_started) else {
+        return true;
+    };
+    let key = format!("{group}:{started}");
+    let at = c.state_dir.join(NESTED_SAID);
+    let text = std::fs::read_to_string(&at).unwrap_or_default();
+    let mut kept: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+    if kept.contains(&key.as_str()) {
+        return false;
+    }
+    kept.push(&key);
+    let from = kept.len().saturating_sub(NESTED_KEPT);
+    let _ = fsutil::write_by_rename(&at, kept[from..].join("\n").as_bytes());
+    true
+}
 
 /// Whether the classes held back now (their files, by path and content) are not yet said at a
 /// run; marked said if so. Said once a file and content, as a moved checkout is: a person who

@@ -8,6 +8,12 @@ keeps are what a version number promises.
 
 ## [Unreleased]
 
+### Changed
+
+- A run asked to queue (`lt run --queue`, or a shim's `queue`) inside another timed run, which
+  never waits its turn there, says so on standard error, once inside that run, where it was
+  silent. It runs as before.
+
 ## [1.1.0] - 2026-12-02
 
 ### What 1.1 refuses or holds back that 1.0 let pass
