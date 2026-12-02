@@ -66,6 +66,15 @@ keeps are what a version number promises.
   prints them, `lt queue show N` says they are kept, and the record keeps only their SHA-256
   (`notes_sha`). `[queue.held] notes`, `notes_headings` and `notes_template` let a project ask
   for notes and their shape; a hold that does not meet them is refused, naming what is missing.
+- **Runs deferred by their class:** `[queue.classes.NAME] defer = "WINDOW"` holds a run of the
+  class started outside that window (by `lt run` or a shim) for it, in place of running it: it
+  exits 77 and says so on standard error with its number and when the window opens. Inside the
+  window it runs as any run. `lt run --now` runs it at once, `lt run --for TEXT` says what it is
+  for, and a shim's `defer = false` (`--no-defer`) never defers its calls. A held run's own start
+  and a run nested in another are never deferred. The held run keeps its `--units`, `--note` and
+  the class it named; a run with no kind is held with none. `lt config --for` says whether
+  `defer` would hold a run now. A run is deferred only where every linear-time file that
+  applies to it is allowed (or there is none); otherwise it goes now, naming the file.
 - **An older `lt` refuses a configuration that uses these keys.** lt 1.0 reads its
   configuration strictly, so at every command it stops, naming the file and the line, with:
 

@@ -72,6 +72,36 @@ fn a_window_it_cannot_open_is_refused_by_name() {
     );
 }
 
+/// `defer` names a window that is set, and is `[queue]`'s alone: refused where it is read,
+/// naming the class and the window, in every build.
+#[test]
+fn a_defer_naming_no_window_or_under_another_queue_is_refused() {
+    // The user's own level: a project's class waits for `lt allow`, and is checked once allowed.
+    let p = Project::new(Some(NIGHT));
+    let user = p.path().join(".user-config/linear-time");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        user.join("config.toml"),
+        "[queue.classes.heavy]\nkinds = [\"ci\"]\ndefer = \"nowhere\"\n",
+    )
+    .unwrap();
+    let e = p.fails(&["now"]);
+    assert!(
+        e.contains("[queue.classes.heavy]")
+            && e.contains("defer = \"nowhere\"")
+            && e.contains("no window"),
+        "{e}"
+    );
+    let p = Project::new(Some(&format!(
+        "{NIGHT}[queues.other.classes.c]\nkinds = [\"ci\"]\ndefer = \"night\"\n"
+    )));
+    let e = p.fails(&["now"]);
+    assert!(
+        e.contains("[queues.other]") && e.contains("windows and held runs are [queue]'s"),
+        "{e}"
+    );
+}
+
 #[cfg(feature = "held")]
 mod held {
     use super::*;

@@ -253,6 +253,7 @@ across every project of yours on the machine.
 | `policy` | `"plain"` | `"auto"`: a run starts beside a full class where the record says it ends sooner and slows no running run past `max_slowdown` ([auto](queue/auto.md)) |
 | `max_slowdown` | `0.25` | with `auto`, a share of a running run's estimate |
 | `background` | `false` | `true`: its runs go at the background's priority, yielding to the rest, their history kept apart; `lt run --no-background` overrides it |
+| `defer` | none | `"WINDOW"`, a window that is set: a run of the class started outside it is held for it in place of running, and exits 77; inside it, it runs as any run. `lt run --now` and a shim's `defer = false` run it at once ([deferred by its class](queue/held.md#deferred-by-its-class)). `[queue]`'s classes alone. A deferred run holds no notes, whatever `[queue.held] notes` says |
 
 ### `[queue.groups.NAME]`
 
@@ -290,7 +291,7 @@ are started, in the project's zone. `until` and `end_by` are each the first such
 | `enabled` | `true` | `false`: no run is held, `lt queue hold` and `held` say so, and no stamp says when one would start; `show` and `cancel` still work |
 | `env` | `[]` | `["CARGO_TARGET_DIR"]`: variables a held run keeps as they were when it was held (unset where they were unset), whatever the environment that later starts it has. Refused here: `PATH` (kept by lt itself, as held, the shims first) and lt's own `LINEAR_TIME_*` (of which a held run keeps `LINEAR_TIME_CONFIG` and `LINEAR_TIME_GROUP`, and no other) |
 | `max_retries` | `1` | how many times `lt queue retry N` may hold an ended (or stopped) run again, from 0 to 10; a larger value than a farther level's from a file not allowed waits for `lt allow` |
-| `notes` | `"optional"` | whether `lt queue hold` takes `--notes FILE`: `"none"` (refused if given), `"optional"`, `"required"`; from a file not allowed, it waits for `lt allow` where it changes a farther level's |
+| `notes` | `"optional"` | whether `lt queue hold` takes `--notes FILE`: `"none"` (refused if given), `"optional"`, `"required"`; from a file not allowed, it waits for `lt allow` where it changes a farther level's. A run held by its class's `defer` holds none, and is not refused for it |
 | `notes_headings` | `[]` | headings a hold's notes must hold (`# TEXT` or `## TEXT`), each with text under it; waits for `lt allow` as `notes` does |
 | `notes_template` | none | a file inside the project, relative to its root, printed by `lt queue notes --template`; a section of it left unchanged in a hold's notes is refused |
 

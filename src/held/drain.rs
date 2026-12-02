@@ -344,8 +344,7 @@ fn start_claimed(
         eprintln!("lt: {why}: not run");
         return Ok(2);
     }
-    let mut t = crate::timer::Timer::new(conf)?;
-    t.queue_ask = ask;
+    let mut t = starter_timer(conf, run, ask)?;
     let now = t.clock.epoch();
     t.held = record_words(c, e, now);
     t.starter.env = super::env_for(run, Some(&state.join("shims")));
@@ -394,10 +393,10 @@ fn start_claimed(
     }));
     let began_at = Instant::now();
     let code = t.run(
-        Some(&run.kind),
+        run.kind.as_deref(),
         &run.argv,
-        None,
-        None,
+        run.units,
+        run.note.as_deref(),
         crate::timer::Speech::Stdout,
     );
     if let Some(left) = t.starter.left.take() {
@@ -424,6 +423,32 @@ fn start_claimed(
 
 /// What the record's lines of a held run keep of it: its number, window, how long it was held
 /// (since it was last held: its newest `held` or `retried`) and what it is for, redacted.
+/// The timer a held run starts by: queued as its starter asks, in the class it named where it
+/// named one, and never deferred (its class's `defer` held it already).
+fn starter_timer(
+    conf: Config,
+    run: &super::Held,
+    mut ask: crate::queue::Ask,
+) -> Result<crate::timer::Timer> {
+    let mut t = crate::timer::Timer::new(conf)?;
+    if let Some(k) = &run.class {
+        ask.sel = Some(crate::queue::Sel::Class(k.clone()));
+    }
+    t.queue_ask = ask;
+    t.defer.off = Some(crate::queue::OFF_HELD);
+    Ok(t)
+}
+
+/// A held run's kind as the record's lines name it: its kind, else its command's call, as a
+/// run with no kind is named.
+fn record_kind(c: &Config, run: &super::Held) -> Value {
+    match &run.kind {
+        Some(k) => json!(k),
+        None => crate::timer::Timer::new(c.clone())
+            .map_or(Value::Null, |t| json!(t.signature(&run.argv).0)),
+    }
+}
+
 fn record_words(c: &Config, e: &Entry, now: f64) -> Map<String, Value> {
     let run = &e.run;
     let mut held = Map::new();
@@ -562,7 +587,7 @@ fn leave_for_good(
     more.insert("why".into(), json!(why));
     super::event_with(state, e.run.id, "left", now, None, with_attempt(more, k))?;
     if line {
-        let line = json!({"event": "left", "kind": e.run.kind, "class": Value::Null, "group": e.run.group,
+        let line = json!({"event": "left", "kind": record_kind(c, &e.run), "class": Value::Null, "group": e.run.group,
             "why": why, "waited_minutes": ((now - e.held_since()) / 60.0 * 100.0).round() / 100.0,
             "t": (now * 10.0).round() / 10.0, "held": e.run.id, "window": e.run.window});
         crate::timer::Timer::new(c.clone())?.append(&line, "starts")?;
@@ -972,7 +997,7 @@ fn run_window(
                 println!(
                     "{} {} started {}",
                     e.tag(),
-                    e.run.kind,
+                    e.run.kind_words(),
                     clock.show(now, None)
                 );
                 started.push(e.run.id);
@@ -1014,7 +1039,7 @@ fn left_until(c: &Config, state: &Path, e: &Entry, prev: Opening, now: f64) -> R
     more.insert("why".into(), json!("until"));
     more.insert("opening".into(), opening);
     super::event_with(state, e.run.id, "left", now, None, more)?;
-    let line = json!({"event": "left", "kind": e.run.kind, "class": Value::Null, "group": e.run.group,
+    let line = json!({"event": "left", "kind": record_kind(c, &e.run), "class": Value::Null, "group": e.run.group,
         "why": "until", "waited_minutes": ((now - e.held_since()) / 60.0 * 100.0).round() / 100.0,
         "t": (now * 10.0).round() / 10.0, "held": e.run.id, "window": e.run.window});
     crate::timer::Timer::new(c.clone())?.append(&line, "starts")

@@ -26,6 +26,7 @@
 
 pub mod awake;
 pub mod commands;
+pub mod defer;
 pub mod doctor;
 pub mod drain;
 pub mod notes;
@@ -53,7 +54,9 @@ pub struct Held {
     /// Its format's version ([`VERSION`]).
     pub version: u32,
     pub id: u64,
-    pub kind: String,
+    /// Its kind; None for a run deferred with none (`lt run -- CMD`), kept in its command's family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub argv: Vec<String>,
     /// Where it runs, relative to the project's root (`.`: the root).
     pub dir: String,
@@ -79,6 +82,33 @@ pub struct Held {
     /// The SHA-256 of its notes, where it was held with some (`notes.md` beside).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes_sha: Option<String>,
+    /// How many of its unit it holds, where a deferred run was given them (`--units`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units: Option<f64>,
+    /// Its note, where a deferred run was given one (`--note`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// The class a deferred run named (`--queue=CLASS`, its shim's or its group's): it starts in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    /// Where it was held by its class's `defer` in place of running: which, and from what.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred: Option<Deferred>,
+}
+
+/// A run held by its class's `defer`: the class, and what it was started from (`lt run`, or
+/// `the shim NAME`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Deferred {
+    pub class: String,
+    pub from: String,
+}
+
+impl Held {
+    /// Its kind, or "no kind" where it has none.
+    pub fn kind_words(&self) -> &str {
+        self.kind.as_deref().unwrap_or("no kind")
+    }
 }
 
 /// The environment a held run runs with, over the one that starts it: each name with its value,
@@ -720,7 +750,7 @@ fn later(v: &serde_json::Value, id: u64, version: u32) -> Held {
             .get("id")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(id),
-        kind: text("kind").unwrap_or_default(),
+        kind: text("kind"),
         argv: v
             .get("argv")
             .and_then(serde_json::Value::as_array)
@@ -744,6 +774,12 @@ fn later(v: &serde_json::Value, id: u64, version: u32) -> Held {
         config: None,
         env: BTreeMap::new(),
         notes_sha: text("notes_sha"),
+        units: v.get("units").and_then(serde_json::Value::as_f64),
+        note: text("note"),
+        class: text("class"),
+        deferred: v
+            .get("deferred")
+            .and_then(|d| serde_json::from_value(d.clone()).ok()),
     }
 }
 

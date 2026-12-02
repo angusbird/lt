@@ -117,6 +117,7 @@ pub(super) struct ClassT {
     pub(super) policy: Option<String>,
     pub(super) max_slowdown: Option<f64>,
     pub(super) background: Option<bool>,
+    pub(super) defer: Option<String>,
 }
 
 #[derive(Deserialize, Default)]

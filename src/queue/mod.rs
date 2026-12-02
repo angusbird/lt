@@ -55,8 +55,8 @@ pub use decide::{
 pub use tickets::{dir_of, free_bytes, load_a_core, real_now, tickets};
 use tickets::{machine, ticket_path, write_ticket};
 pub use turn::{
-    GAVE_UP, Outcome, Prep, Prepared, Request, TAKEN_OUT, Turn, Would, describe, expected_start,
-    expected_start_of, prepare, turn, turn_prepared, would,
+    DEFERRED, GAVE_UP, Outcome, Prep, Prepared, Request, TAKEN_OUT, Turn, Would, describe,
+    expected_start, expected_start_of, prepare, turn, turn_prepared, would,
 };
 
 /// What happens when a waiter has waited `max_wait`.
@@ -113,7 +113,29 @@ pub struct Class {
     /// Its runs go at the background's priority (`background = true`), unless the run's flag
     /// or its shim says otherwise.
     pub background: bool,
+    /// `defer = "WINDOW"`: a run of the class started outside that window is held for it, not
+    /// run (`[queue]`'s classes alone).
+    pub defer: Option<String>,
 }
+
+/// What a run asks of its class's `defer`.
+#[derive(Clone, Debug, Default)]
+pub struct DeferAsk {
+    /// Why its class's `defer` is not applied to it, where it is not: `--now`, the shim's
+    /// `defer = false`, a held run's own start.
+    pub off: Option<&'static str>,
+    /// What it is for, where it is held (`lt run --for`).
+    pub for_: Option<String>,
+    /// The shim it was called through, where it was (None: `lt run`).
+    pub shim: Option<String>,
+}
+
+/// Said of a run whose class's `defer` is not applied for `--now`.
+pub const OFF_NOW: &str = "--now";
+/// Said of a run whose class's `defer` is not applied for its shim's `defer = false`.
+pub const OFF_SHIM: &str = "the shim's defer = false";
+/// Said of a held run's own start, whose class's `defer` is never applied.
+pub const OFF_HELD: &str = "a held run's own start";
 
 /// How much `auto` lets a run already going be slowed, where the class says nothing.
 pub const DEFAULT_MAX_SLOWDOWN: f64 = 0.25;

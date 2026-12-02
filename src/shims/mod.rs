@@ -189,6 +189,9 @@ pub struct Shim {
     /// their queue's class says. Absent: as the class has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<bool>,
+    /// `false`: its runs go now, whatever their class's `defer` says.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub defer: bool,
 }
 
 /// A shim's `queue`: `true`, `false`, or a class's name.
@@ -251,6 +254,7 @@ impl Shim {
             then: None,
             priority: None,
             background: None,
+            defer: true,
         }
     }
 

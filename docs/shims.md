@@ -29,6 +29,8 @@ lt shims status                               # what is wrong, if anything
   queue](queue/README.md)).
 - `--queue[=CLASS]`, `--no-queue`, `--exclusive`, `--max-wait`, `--then` and `--priority` say
   how its runs wait their turn: see [Runs that wait their turn](queue/README.md).
+- `--no-defer` (`defer = false`) runs its calls at once where their class defers them to a
+  window ([deferred by its class](queue/held.md#deferred-by-its-class)).
 - `--group`, then `lt shims disable --group NAME` and `enable`, switch several at once; the
   switch is read at each call, so no install is needed. `LINEAR_TIME_SHIMS=off` turns every
   shim off for one shell.

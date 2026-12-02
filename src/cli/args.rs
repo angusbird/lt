@@ -155,6 +155,13 @@ pub(super) enum Cmd {
         queue: QueueFlags,
         #[command(flatten)]
         background: BackgroundFlags,
+        /// Run it now, whatever its class's `defer` says
+        #[arg(long, conflicts_with = "held_run")]
+        now: bool,
+        /// What it is for, kept where its class's `defer` holds it for later (default: `deferred:
+        /// the class NAME`)
+        #[arg(long = "for", value_name = "TEXT", conflicts_with = "held_run")]
+        for_: Option<String>,
         /// Start the run held for later as #N, now, in place of a kind and a command (what a
         /// drain does for each of a window's runs)
         #[arg(long, value_name = "N", hide = true, conflicts_with_all = ["kind", "units", "note", "stamp"])]
@@ -1017,6 +1024,10 @@ pub struct ShimOpts {
     /// for `lt allow` at a project's level
     #[arg(long, allow_negative_numbers = true)]
     pub priority: Option<i32>,
+    /// Its runs go now, whatever their class's `defer` says (`defer = false`). Waits for `lt
+    /// allow` at a project's level
+    #[arg(long)]
+    pub no_defer: bool,
 }
 
 impl ShimOpts {
@@ -1036,6 +1047,7 @@ impl ShimOpts {
         d.background = self.background.ask();
         d.nested = self.nested.unwrap_or_default();
         d.enabled = !self.disabled;
+        d.defer = !self.no_defer;
         d.stamp = self.stamp.unwrap_or_default();
         d.runs = runs;
         d.queue = if self.no_queue {

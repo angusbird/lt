@@ -3538,3 +3538,756 @@ fn doctor_gives_a_keeper_that_does_not_answer_a_few_seconds() {
     );
     assert!(o.stdout.contains("could not tell"), "{}", o.stdout);
 }
+
+// ------------------------------------------------------------- deferred runs (`defer`, `--now`)
+
+/// A class `heavy` of the kind `ci`, deferred to the window `night`, the queue on.
+const DEFER: &str = "[time]\nzone = \"UTC\"\n[queue]\nenabled = true\n[queue.classes.heavy]\nkinds = [\"ci\"]\ndefer = \"night\"\n[queue.windows.night]\nfrom = \"00:05\"\nuntil = \"08:30\"\nend_by = \"09:00\"\n";
+
+/// Before its window (the stood-still clock is 10:00), a run of a deferring class is held for
+/// it, not run: exit 77, one line on standard error saying so whatever `--quiet` says, the run
+/// shown as deferred by its class and from `lt run`, kept with the directory and `PATH` a hold
+/// keeps and no notes.
+#[test]
+fn a_run_of_a_deferring_class_before_its_window_is_held_and_exits_77() {
+    let p = project(DEFER);
+    let o = at(
+        &p,
+        common::NOW,
+        &[
+            "run",
+            "ci",
+            "--quiet",
+            "--",
+            "sh",
+            "-c",
+            "echo ran >> trace",
+        ],
+    );
+    assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
+    assert!(o.stdout.is_empty(), "{}", o.stdout);
+    for want in [
+        "the class heavy defers it to the window night",
+        "held as #1",
+        "lt run --now",
+    ] {
+        assert!(o.stderr.contains(want), "{want}: {}", o.stderr);
+    }
+    assert_eq!(o.stderr.lines().count(), 1, "{}", o.stderr);
+    assert!(trace(&p).is_empty(), "it ran: {:?}", trace(&p));
+    let show = p.ok(&["queue", "show", "1"]);
+    for want in [
+        "#1 ci: held",
+        "for: deferred: the class heavy",
+        "deferred by the class heavy, from lt run",
+        "in: .",
+    ] {
+        assert!(show.contains(want), "{want}: {show}");
+    }
+    assert!(!p.state_dir().join("held/1/notes.md").exists());
+    let v: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(p.state_dir().join("held/1/run.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(v["deferred"]["class"], "heavy", "{v}");
+    assert!(v["path"].is_string(), "{v}");
+    // `--for` says what it is for, in place of the class's words.
+    let o = at(
+        &p,
+        common::NOW,
+        &["run", "ci", "--for", "the nightly ci", "--", "true"],
+    );
+    assert_eq!(o.code, 77, "{}", o.stderr);
+    assert!(
+        p.ok(&["queue", "show", "2"])
+            .contains("for: the nightly ci")
+    );
+}
+
+/// Inside its window a deferring class's run goes at once, through the queue; `--now` runs one
+/// at once outside it. Neither holds anything.
+#[test]
+fn inside_the_window_or_with_now_a_deferring_class_runs_at_once() {
+    let p = project(DEFER);
+    let o = at(
+        &p,
+        IN_NIGHT,
+        &["run", "ci", "--", "sh", "-c", "echo inside >> trace"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = at(
+        &p,
+        common::NOW,
+        &["run", "ci", "--now", "--", "sh", "-c", "echo now >> trace"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["inside", "now"]);
+    assert!(!p.state_dir().join("held/1").exists(), "something was held");
+    // The runs made here (the record's made-up runs have no call).
+    let lines: Vec<_> = p
+        .lines("runs")
+        .into_iter()
+        .filter(|l| !l["sig"].is_null())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines.iter().all(|l| l["class"] == "heavy"),
+        "classed as before: {lines:?}"
+    );
+}
+
+/// A shim's call of a deferring class is held as `lt run`'s is, its line on standard error under
+/// `say = "none"`, shown as from the shim; a shim defined with `defer = false` (`--no-defer`)
+/// runs its calls at once.
+#[test]
+fn a_shims_call_is_deferred_and_a_shim_with_defer_false_is_not() {
+    let p = project(DEFER);
+    let bin = common::programs(
+        &p.path().join("tools"),
+        &[
+            ("tool", "echo tool >> trace"),
+            ("urgent", "echo urgent >> trace"),
+        ],
+    );
+    p.ok(&["shims", "add", "tool", "--kind", "ci", "--say", "none"]);
+    p.ok(&["shims", "add", "urgent", "--kind", "ci", "--no-defer"]);
+    p.ok(&["shims", "install"]);
+    let path = format!(
+        "{}:{}:{}",
+        p.shims_dir().display(),
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let call = |name: &str| {
+        finish(
+            p.program(name)
+                .env("PATH", &path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let o = call("tool");
+    assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("held as #1"), "{}", o.stderr);
+    assert!(trace(&p).is_empty(), "{:?}", trace(&p));
+    assert!(
+        p.ok(&["queue", "show", "1"])
+            .contains("deferred by the class heavy, from the shim tool")
+    );
+    let o = call("urgent");
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["urgent"]);
+    assert!(!p.state_dir().join("held/2").exists());
+}
+
+/// Nothing a held run's start runs is deferred: its starter, started by hand before the window,
+/// is classed in the deferring class and runs; its command's call of a deferring shim runs (a
+/// nested run is never classed). A run nested in any run started now runs too.
+#[test]
+fn a_held_runs_start_and_what_it_calls_are_never_deferred() {
+    let p = project(DEFER);
+    let bin = common::programs(&p.path().join("tools"), &[("tool", "echo tool >> trace")]);
+    p.ok(&["shims", "add", "tool", "--kind", "ci"]);
+    p.ok(&["shims", "install"]);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let o = finish(spawn_with(
+        &p,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo outer >> trace; tool"],
+        &[("PATH", &path)],
+    ));
+    assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
+    let o = at(&p, common::NOW, &["run", "--held-run", "1"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["outer", "tool"]);
+    assert!(
+        !p.state_dir().join("held/2").exists(),
+        "the shim's call was held"
+    );
+    let run = p
+        .lines("runs")
+        .into_iter()
+        .find(|l| l["held"] == 1)
+        .expect("#1's run line");
+    assert_eq!(run["class"], "heavy", "{run}");
+    // A run started now whose script runs a deferring class's run: the inner one runs.
+    let lt = env!("CARGO_BIN_EXE_lt");
+    let o = at(
+        &p,
+        common::NOW,
+        &[
+            "run",
+            "other",
+            "--",
+            "sh",
+            "-c",
+            &format!("'{lt}' run ci -- sh -c 'echo inner >> trace'"),
+        ],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["outer", "tool", "inner"]);
+}
+
+/// A run with no kind (a class by its call) is deferred and kept with none: `held` and `show`
+/// say "no kind", and drained it runs in its command's own family, its record's kind its
+/// command as any run with no kind.
+#[test]
+fn a_run_with_no_kind_is_deferred_and_drained_without_one() {
+    // Kept however short (a run with no kind is kept from `min_seconds` up).
+    let p = project(&format!(
+        "{}[timer]\nmin_seconds = 0\n",
+        DEFER.replace("kinds = [\"ci\"]", "calls = [\"tool\"]")
+    ));
+    let bin = common::programs(&p.path().join("tools"), &[("tool", "echo tool >> trace")]);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let o = finish(spawn_with(
+        &p,
+        common::NOW,
+        &["run", "--", "tool"],
+        &[("PATH", &path)],
+    ));
+    assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
+    let v: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(p.state_dir().join("held/1/run.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(v.get("kind").is_none(), "{v}");
+    assert!(p.ok(&["queue", "show", "1"]).contains("#1 no kind: held"));
+    assert!(p.ok(&["queue", "held"]).contains("#1 no kind"));
+    let o = at(&p, IN_NIGHT, &["queue", "drain", "--window", "night"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["tool"]);
+    let run = p
+        .lines("runs")
+        .into_iter()
+        .find(|l| l["held"] == 1)
+        .expect("#1's run line");
+    assert_eq!(run["kind"], run["sig"], "{run}");
+    assert_ne!(run["kind"], "no kind", "{run}");
+}
+
+/// A deferred run keeps its `--units`, its `--note` and the class it named by flag, and is
+/// started with them: its run line has the units and the note, and the class it asked for
+/// though its kind matches none.
+#[test]
+fn a_deferred_run_keeps_its_units_note_and_the_class_it_named() {
+    let p = project(DEFER);
+    let o = at(
+        &p,
+        common::NOW,
+        &[
+            "run",
+            "other",
+            "--queue=heavy",
+            "--units",
+            "16",
+            "--note",
+            "sixteen",
+            "--",
+            "sh",
+            "-c",
+            "echo x >> trace",
+        ],
+    );
+    assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
+    let o = at(&p, IN_NIGHT, &["queue", "drain", "--window", "night"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let run = p
+        .lines("runs")
+        .into_iter()
+        .find(|l| l["held"] == 1)
+        .expect("#1's run line");
+    assert_eq!(run["units"], 16.0, "{run}");
+    assert_eq!(run["note"], "sixteen", "{run}");
+    assert_eq!(run["class"], "heavy", "{run}");
+}
+
+/// A project that requires notes on its holds still has its runs deferred: a deferral holds
+/// none, and is no refusal.
+#[test]
+fn notes_required_do_not_refuse_a_deferral() {
+    let p = project(&format!("{DEFER}[queue.held]\nnotes = \"required\"\n"));
+    let o = at(&p, common::NOW, &["run", "ci", "--", "true"]);
+    assert_eq!(o.code, 77, "{}{}", o.stdout, o.stderr);
+    assert!(p.state_dir().join("held/1/run.json").exists());
+}
+
+/// With held runs off, `defer` is ignored: the run goes now, and that is said once.
+#[test]
+fn with_held_runs_off_a_deferring_class_runs_and_says_so_once() {
+    let p = project(&format!("{DEFER}[queue.held]\nenabled = false\n"));
+    let o = at(
+        &p,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo a >> trace"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("enabled = false"), "{}", o.stderr);
+    let o = at(
+        &p,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo b >> trace"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        !o.stderr.contains("enabled = false"),
+        "said again: {}",
+        o.stderr
+    );
+    assert_eq!(trace(&p), ["a", "b"]);
+}
+
+/// A project's class waits for `lt allow` with its `defer`: its file not allowed, the run goes
+/// now. A class of the user's own whose window a file not allowed sets runs now too, saying why.
+#[test]
+fn a_defer_or_a_window_from_a_file_not_allowed_defers_nothing() {
+    let p = Project::new(Some(DEFER));
+    for _ in 0..5 {
+        p.made_up(MadeUp::kind("ci", 1.0));
+    }
+    let o = at(
+        &p,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo a >> trace"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&p), ["a"]);
+    let q = Project::new(Some(
+        "[time]\nzone = \"UTC\"\n[queue.windows.night]\nfrom = \"00:05\"\nuntil = \"08:30\"\n",
+    ));
+    for _ in 0..5 {
+        q.made_up(MadeUp::kind("ci", 1.0));
+    }
+    let user = q.path().join(".user-config/linear-time");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        user.join("config.toml"),
+        "[queue]\nenabled = true\n[queue.classes.heavy]\nkinds = [\"ci\"]\ndefer = \"night\"\n",
+    )
+    .unwrap();
+    let o = at(
+        &q,
+        common::NOW,
+        &["run", "ci", "--", "sh", "-c", "echo b >> trace"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert_eq!(trace(&q), ["b"]);
+    assert!(
+        o.stderr.contains("not allowed") && o.stderr.contains("lt allow"),
+        "{}",
+        o.stderr
+    );
+}
+
+/// A deferral whose hold fails (a variable `[queue.held] env` names is not text) neither runs
+/// nor holds: exit 2, naming `--now`.
+#[test]
+fn a_deferral_that_cannot_be_held_runs_nothing_and_names_now() {
+    use std::os::unix::ffi::OsStrExt;
+    let p = project(&format!("{DEFER}[queue.held]\nenv = [\"BAD\"]\n"));
+    let o = finish(
+        p.command(&["run", "ci", "--", "sh", "-c", "echo a >> trace"])
+            .env("BAD", std::ffi::OsStr::from_bytes(b"\xff"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert_eq!(o.code, 2, "{}{}", o.stdout, o.stderr);
+    assert!(o.stderr.contains("--now"), "{}", o.stderr);
+    assert!(trace(&p).is_empty(), "it ran: {:?}", trace(&p));
+    assert!(!p.state_dir().join("held/1/run.json").exists());
+}
+
+/// `lt config --for` says whether `defer` applies to a run, and why not where it does not.
+#[test]
+fn config_for_says_whether_a_run_would_be_deferred() {
+    let p = project(DEFER);
+    let o = at(
+        &p,
+        common::NOW,
+        &["config", "--for", "--", "lt", "run", "ci", "--", "true"],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    assert!(
+        o.stdout.contains("defer") && o.stdout.contains("would be held"),
+        "{}",
+        o.stdout
+    );
+    let o = at(
+        &p,
+        common::NOW,
+        &[
+            "config", "--for", "--", "lt", "run", "ci", "--now", "--", "true",
+        ],
+    );
+    assert!(
+        o.stdout.contains("not applied") && o.stdout.contains("--now"),
+        "{}",
+        o.stdout
+    );
+    let o = at(
+        &p,
+        IN_NIGHT,
+        &["config", "--for", "--", "lt", "run", "ci", "--", "true"],
+    );
+    assert!(o.stdout.contains("inside the window"), "{}", o.stdout);
+    let o = at(
+        &p,
+        common::NOW,
+        &[
+            "config", "--for", "--json", "--", "lt", "run", "ci", "--", "true",
+        ],
+    );
+    let v: serde_json::Value = serde_json::from_str(o.stdout.trim()).unwrap();
+    assert_eq!(v["queue"]["defer"]["window"], "night", "{v}");
+}
+
+/// One way a project's file could move a run of the user's into the user's deferring class:
+/// what the user's own level adds to the window, what the project's files say, the command, and
+/// when it is run.
+struct WayIn {
+    name: &'static str,
+    user: &'static str,
+    user_shims: &'static str,
+    project: &'static str,
+    project_shims: &'static str,
+    /// A shim's call (`make` with `args`) where true, else `lt` with `args`.
+    shim: bool,
+    args: &'static [&'static str],
+    now: &'static str,
+    record: Record,
+    /// Whether the way reaches the class at all where nothing stops it: false for a key a trust
+    /// rule already holds back (nothing is deferred, and nothing about it said at the run).
+    reaches: bool,
+}
+
+/// What the project's record holds of the kind `build`.
+#[derive(Clone, Copy, PartialEq)]
+enum Record {
+    Nothing,
+    /// Five runs of three hours, read once the project's file is there (before it, the record
+    /// is the user's).
+    Long,
+    /// Runs of a minute in the project's record, and of three hours in `other/runs`.
+    LongElsewhere,
+}
+
+const DEFERS_CI: &str =
+    "[queue]\nenabled = true\n[queue.classes.nightly]\nkinds = [\"ci\"]\ndefer = \"night\"\n";
+const DEFERS_LONG: &str = "[queue]\nenabled = true\n[queue.classes.long]\nwhen = { expected_over = \"2 h\" }\ndefer = \"night\"\n";
+
+/// Every way found in which a project's file never allowed could move a run into a class: what
+/// gives a run its kind, its group or its class, what turns the queue or timing on, what moves
+/// the estimate a `when` reads, and what moves the window.
+const WAYS_IN: &[WayIn] = &[
+    WayIn {
+        name: "a shim's kind",
+        user: DEFERS_CI,
+        user_shims: "[shims.make]\n",
+        project: "",
+        project_shims: "[shims.make]\nkind = \"ci\"\n",
+        shim: true,
+        args: &["all"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: true,
+    },
+    WayIn {
+        name: "a shim's kind template",
+        user: DEFERS_CI,
+        user_shims: "[shims.make]\n",
+        project: "",
+        project_shims: "[shims.make]\nkind = \"{1}\"\n",
+        shim: true,
+        args: &["ci"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: true,
+    },
+    WayIn {
+        name: "a shim's timing turned on",
+        user: DEFERS_CI,
+        user_shims: "[shims.make]\nkind = \"ci\"\nenabled = false\n",
+        project: "",
+        project_shims: "[shims.make]\nenabled = true\n",
+        shim: true,
+        args: &["all"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: true,
+    },
+    WayIn {
+        name: "a shim's group",
+        user: "[queue.classes.nightly]\nkinds = [\"none\"]\ndefer = \"night\"\n[queue.groups.ng]\nclass = \"nightly\"\n",
+        user_shims: "[shims.make]\n",
+        project: "",
+        project_shims: "[shims.make]\ngroup = \"ng\"\n",
+        shim: true,
+        args: &["all"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: true,
+    },
+    WayIn {
+        name: "a shim's queue",
+        user: "[queue.classes.nightly]\ncalls = [\"make\"]\ndefer = \"night\"\n",
+        user_shims: "[shims.make]\n",
+        project: "",
+        project_shims: "[shims.make]\nqueue = true\n",
+        shim: true,
+        args: &["all"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: true,
+    },
+    WayIn {
+        name: "the group",
+        user: "[queue.classes.nightly]\nkinds = [\"none\"]\ndefer = \"night\"\n[queue.groups.ng]\nclass = \"nightly\"\n",
+        user_shims: "",
+        project: "[queue]\ngroup = \"ng\"\n",
+        project_shims: "",
+        shim: false,
+        args: &["run", "--", "true"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: false,
+    },
+    WayIn {
+        name: "a group's class",
+        user: "[queue]\ngroup = \"ng\"\n[queue.classes.nightly]\nkinds = [\"none\"]\ndefer = \"night\"\n[queue.groups.ng]\nexclusive = false\n",
+        user_shims: "",
+        project: "[queue.groups.ng]\nclass = \"nightly\"\n",
+        project_shims: "",
+        shim: false,
+        args: &["run", "--", "true"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: false,
+    },
+    WayIn {
+        name: "the queue turned on",
+        user: "[queue.classes.nightly]\nkinds = [\"ci\"]\ndefer = \"night\"\n",
+        user_shims: "",
+        project: "[queue]\nenabled = true\n",
+        project_shims: "",
+        shim: false,
+        args: &["run", "ci", "--", "true"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: true,
+    },
+    WayIn {
+        name: "a pattern that redacts the kind",
+        user: DEFERS_CI,
+        user_shims: "",
+        project: "[timer.log.redact]\nci = \"^make$\"\n",
+        project_shims: "",
+        shim: false,
+        args: &["run", "make", "--", "true"],
+        now: common::NOW,
+        record: Record::Nothing,
+        reaches: true,
+    },
+    WayIn {
+        name: "the zone",
+        user: DEFERS_CI,
+        user_shims: "",
+        project: "[time]\nzone = \"Pacific/Kiritimati\"\n",
+        project_shims: "",
+        shim: false,
+        args: &["run", "ci", "--", "true"],
+        now: IN_NIGHT,
+        record: Record::Nothing,
+        reaches: true,
+    },
+    WayIn {
+        name: "the record's directory",
+        user: DEFERS_LONG,
+        user_shims: "",
+        project: "[data]\ndir = \"other\"\n",
+        project_shims: "",
+        shim: false,
+        args: &["run", "build", "--", "true"],
+        now: common::NOW,
+        record: Record::LongElsewhere,
+        reaches: true,
+    },
+    WayIn {
+        name: "the record",
+        user: DEFERS_LONG,
+        user_shims: "",
+        project: "",
+        project_shims: "",
+        shim: false,
+        args: &["run", "build", "--", "true"],
+        now: common::NOW,
+        record: Record::Long,
+        reaches: true,
+    },
+];
+
+/// The user's level as `WayIn` has it: the zone, a record of their own, the window, `extra`.
+fn user_level(p: &Project, extra: &str, shims: &str) {
+    let user = p.path().join(".user-config/linear-time");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        user.join("config.toml"),
+        format!(
+            "[time]\nzone = \"UTC\"\n[data]\ndir = \"{}\"\n[queue.windows.night]\nfrom = \"00:05\"\nuntil = \"08:30\"\n{extra}",
+            p.path().join(".user-runs").display()
+        ),
+    )
+    .unwrap();
+    if !shims.is_empty() {
+        std::fs::write(user.join("linear-time.shims.toml"), shims).unwrap();
+    }
+}
+
+/// With a deferring class of the user's own and a project's files not allowed, nothing of the
+/// user's is held that would not have been without them, in each way a file could move a run
+/// into a class (and through the project's record): before, the checkout has a project file
+/// allowed and saying nothing (none at all where the record is the way), after, the project's
+/// files say the way and are not allowed. `lt config --for` says what the run then does in each
+/// state, and the run says which file waits for `lt allow`.
+#[test]
+fn a_project_not_allowed_moves_no_run_of_the_users_into_a_deferral() {
+    // Every way that fails, said at the end: one failing hides none of the rest.
+    let mut wrong: Vec<String> = vec![];
+    for w in WAYS_IN {
+        let p = Project::new(None);
+        user_level(&p, w.user, w.user_shims);
+        match w.record {
+            Record::Nothing => {}
+            Record::Long => {
+                for _ in 0..5 {
+                    p.made_up(MadeUp::kind("build", 180.0));
+                }
+            }
+            Record::LongElsewhere => {
+                for _ in 0..5 {
+                    p.made_up(MadeUp::kind("build", 1.0));
+                }
+                let line = |i: i32| {
+                    let t1 = 1_930_300_000 + i * 60;
+                    format!(
+                        "{{\"id\":\"other-{i}\",\"kind\":\"build\",\"minutes\":180.0,\"exit\":0,\"t0\":{},\"t1\":{t1},\"machine\":\"test-machine\"}}\n",
+                        t1 - 10_800
+                    )
+                };
+                p.write(
+                    "other/runs/runs-test-machine-2031-03.jsonl",
+                    &(0..5).map(line).collect::<String>(),
+                );
+            }
+        }
+        let bin = common::programs(&p.path().join("tools"), &[("make", "echo make >> trace")]);
+        let path = format!(
+            "{}:{}:{}",
+            p.shims_dir().display(),
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let at_now = |c: &mut std::process::Command| {
+            finish(
+                c.env("LINEAR_TIME_TEST_NOW", w.now)
+                    .env("PATH", &path)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap(),
+            )
+        };
+        let lt = |args: &[&str]| at_now(&mut p.command(args));
+        let mut asked = vec!["config", "--for", "--json", "--"];
+        if w.shim {
+            asked.push("make");
+        } else {
+            asked.push("lt");
+        }
+        asked.extend(w.args);
+        let held_said = |o: &Out| -> bool {
+            let v: serde_json::Value = serde_json::from_str(o.stdout.trim())
+                .unwrap_or_else(|e| panic!("{}: {e}: {}{}", w.name, o.stdout, o.stderr));
+            v["queue"]["defer"]["held"] == true
+        };
+        let run = || {
+            if w.shim {
+                at_now(p.program("make").args(w.args))
+            } else {
+                lt(w.args)
+            }
+        };
+        if w.record != Record::Long {
+            p.write("linear-time.toml", "root = true\n");
+            let o = lt(&["allow", "--yes"]);
+            assert_eq!(o.code, 0, "{}: {}{}", w.name, o.stdout, o.stderr);
+        }
+        if w.shim {
+            let o = lt(&["shims", "install"]);
+            assert_eq!(o.code, 0, "{}: {}{}", w.name, o.stdout, o.stderr);
+        }
+        let before = held_said(&lt(&asked));
+        assert!(!before, "{}: held before the project's files", w.name);
+        p.write("linear-time.toml", &format!("root = true\n{}", w.project));
+        if !w.project_shims.is_empty() {
+            p.write("linear-time.shims.toml", w.project_shims);
+        }
+        let asked_after = lt(&asked);
+        if held_said(&asked_after) {
+            wrong.push(format!("{}: config --for says it would be held", w.name));
+        }
+        let o = run();
+        // A shim says nothing of its own where its `say` is `none` (a tool may read its child's
+        // standard error): `lt config --for` says it.
+        let said = if w.shim {
+            asked_after.stdout.clone()
+        } else {
+            o.stderr.clone()
+        };
+        if o.code == 77 || p.state_dir().join("held/1").exists() {
+            wrong.push(format!("{}: held: {}", w.name, o.stderr.trim()));
+        } else if w.reaches && !(said.contains("not allowed") && said.contains("lt allow")) {
+            wrong.push(format!("{}: not said: {said:?}", w.name));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A checkout with no linear-time file at all and a record committed in `.linear-time/runs`:
+/// lt reads no record there (the user's own is read), so a `when` class finds no estimate in it
+/// and defers nothing.
+#[test]
+fn a_record_in_a_checkout_with_no_linear_time_file_is_not_read() {
+    let p = Project::new(None);
+    user_level(&p, DEFERS_LONG, "");
+    for _ in 0..5 {
+        p.made_up(MadeUp::kind("build", 180.0));
+    }
+    let o = at(
+        &p,
+        common::NOW,
+        &[
+            "config", "--for", "--json", "--", "lt", "run", "build", "--", "true",
+        ],
+    );
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let v: serde_json::Value = serde_json::from_str(o.stdout.trim()).unwrap();
+    assert!(v["estimate"].is_null(), "{v}");
+    assert_ne!(v["queue"]["class"], "long", "{v}");
+    let o = at(&p, common::NOW, &["run", "build", "--", "true"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+}

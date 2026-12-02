@@ -571,6 +571,7 @@ pub fn check_level(text: &str, at: &str) -> Result<()> {
         queue::class_of(name, c, at, Path::new("/"), None)?;
     }
     for (q, n) in &file.queues {
+        queue::no_defer_in(q, &n.classes, at)?;
         for (name, c) in &n.classes {
             queue::class_of(
                 name,

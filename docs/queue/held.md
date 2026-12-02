@@ -84,6 +84,56 @@ meaning into the text beyond that. A project's file not yet allowed may ask for 
 own levels ask nothing; where it would change what they ask, it waits for `lt allow`
 ([trust](../trust.md)).
 
+## Deferred by its class
+
+A class may hold its runs for a window by itself: `defer = "night"` under
+`[queue.classes.NAME]` ([configuration](../configuration.md)) names a window that is set. A run
+of that class started outside the window, by `lt run` or a shim, is not run: it is held for the
+window as `lt queue hold` would hold it, and lt says so in one line on standard error (whatever
+`--quiet` or the shim's `say` says), with its number and when the window opens:
+
+```text
+lt: not run now: the class heavy defers it to the window night, which opens 2031-03-05 00:05 UTC (in 14 h 05 min); held as #4 (`lt queue show 4`; `lt run --now` runs it at once)
+```
+
+It exits **77**, never 0: nothing ran, and a script or a tool must not read success. Not 75
+either: the run is not to be tried again by its caller (it would be deferred again), it will be
+started by the window's drain; a harness should take it as skipped. Inside the
+window it runs at once, through the queue, as any run of its class. `lt run --now` runs it at
+once whatever the class says, and a shim defined with `defer = false` (`lt shims add NAME
+--no-defer`) never defers its calls. `lt config --for -- CMD` says, under its class, whether
+`defer` would hold it now, and why not where it would not.
+
+A run is deferred only where it is classed: where it waits its turn in the queue (the queue on,
+or `--queue`), never inside a timed run (a run nested in another is never classed), and never as
+a held run's own start: the command a drain or `lt run --held-run N` starts, and whatever it
+runs through a shim, runs. With `[queue.held] enabled = false`, `defer` is not applied, and that
+is said once.
+
+**Only where every file that applies is allowed.** A run is deferred only where every
+linear-time file that applies to it (the project's `linear-time.toml` and the shims file beside
+it, and each directory's between) is allowed, or there is none. Otherwise `defer` is not
+applied: the run goes now, with one line naming the file and `lt allow`, and `lt config --for`
+says the same. A file not allowed could otherwise move a run of yours into your deferring class
+in many ways (a shim's kind or queue, timing turned on, the queue turned on, a pattern that
+redacts a kind, the zone the window is read in, the record an estimate reads), and a run moved
+from now to a window starts there unattended. Allowing a project trusts its record too: the runs it
+commits to `.linear-time/runs/`, later ones included, are what estimates are made from, so runs
+it commits after you allowed it can move one of yours into a class that defers by expected
+length (`when`), with no new `lt allow`.
+
+The held run keeps what a hold keeps (its directory, `PATH`, the variables `[queue.held] env`
+names, the configuration), with its group, its `--units` and `--note`, and the class it named
+(`--queue=CLASS`, its shim's or its group's), in which it starts later as it would have now; its
+other queue flags are not kept, as a hold's are not. What it is for is `--for TEXT` on `lt run`,
+else `deferred: the class NAME`; `lt queue show N` says it was deferred, by which class and from
+`lt run` or which shim. It holds no notes, and `[queue.held] notes = "required"` does not refuse
+it. A run with no kind is held with none (`no kind` where lt names one) and is estimated and kept
+by its command, as it would have been. Where the hold fails (outside the project, a
+variable that is not text, or runs still held under another `LINEAR_TIME_CONFIG`, which the
+configuration's record refuses), the command is neither run nor held: it exits 2, naming
+`--now`. It is planned, shown, cancelled, drained and retried as any held run.
+
 ## The plan
 
 `lt queue held` prints each window's plan: its held runs in the order they were held, `at_once`

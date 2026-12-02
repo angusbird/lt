@@ -152,6 +152,8 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             stamp,
             queue,
             background,
+            now,
+            for_,
             held_run,
             held_by,
             command,
@@ -187,13 +189,18 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
             } else {
                 command
             };
+            let defer = crate::queue::DeferAsk {
+                off: now.then_some(crate::queue::OFF_NOW),
+                for_,
+                shim: None,
+            };
             return timer::cmd_run(
                 kind.as_deref(),
                 &command,
                 units,
                 note.as_deref(),
                 quiet,
-                (ask, background.ask()),
+                (ask, background.ask(), defer),
             );
         }
         Cmd::Estimate {
@@ -597,6 +604,7 @@ fn how_of(command: Vec<String>) -> Result<crate::config::resolve::How> {
                     stamp,
                     queue,
                     background,
+                    now,
                     command,
                     ..
                 },
@@ -606,6 +614,7 @@ fn how_of(command: Vec<String>) -> Result<crate::config::resolve::How> {
             units,
             ask: queue.ask()?,
             background: background.ask(),
+            now,
             stamp,
             command,
         }),

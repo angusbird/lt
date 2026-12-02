@@ -78,7 +78,7 @@ this platform can.
 
 The other keys of `[queue]`: `poll` (5 s), `max_wait` (2 h), `then` (`run`, or `fail`: when
 `max_wait` has passed, run anyway, or give up with exit status 75, which means "try again
-later"), `say` (`none`, `start`, `changes`, `every 10 min`: what a waiter tells you on
+later"; a run its class defers to a window exits 77, [held for it](held.md#deferred-by-its-class)), `say` (`none`, `start`, `changes`, `every 10 min`: what a waiter tells you on
 standard error) and `age_step` ([Groups, tiers and what a waiter says](groups.md)).
 
 **What the record keeps of it.** A run that queued keeps, on its line in the record and on its

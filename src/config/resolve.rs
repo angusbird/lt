@@ -30,6 +30,8 @@ pub enum How {
         ask: Ask,
         /// `--background` or `--no-background`.
         background: Option<bool>,
+        /// `--now`: its class's `defer` not applied.
+        now: bool,
         stamp: bool,
         command: Vec<String>,
     },
@@ -181,6 +183,18 @@ pub struct Queued {
     pub beside: Option<BTreeMap<String, BTreeMap<String, String>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub beside_from: Option<String>,
+    /// Its class's `defer`, where it has one: the window, whether the run would be held, and
+    /// in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub defer: Option<DeferSaid>,
+}
+
+/// What a class's `defer` would do with the run now.
+#[derive(Serialize, Default)]
+pub struct DeferSaid {
+    pub window: String,
+    pub held: bool,
+    pub words: String,
 }
 
 /// `lt config --for`: the report, printed as text or JSON.
@@ -334,6 +348,11 @@ pub fn report(how: How, origin: bool) -> Result<Report> {
                         depth,
                         kind_from,
                         min_seconds: t.min_seconds,
+                        defer: crate::queue::DeferAsk {
+                            off: (!t.shim.defer).then_some(crate::queue::OFF_SHIM),
+                            for_: None,
+                            shim: Some(name.clone()),
+                        },
                         asked_group: format!(
                             "the shim's group{}",
                             r.reached
@@ -357,6 +376,7 @@ pub fn report(how: How, origin: bool) -> Result<Report> {
             units,
             ask,
             background,
+            now,
             stamp,
             command,
         } => {
@@ -413,6 +433,10 @@ pub fn report(how: How, origin: bool) -> Result<Report> {
                 depth,
                 min_seconds: None,
                 asked_group: "--group".into(),
+                defer: crate::queue::DeferAsk {
+                    off: now.then_some(crate::queue::OFF_NOW),
+                    ..crate::queue::DeferAsk::default()
+                },
             };
             plan_into(&mut r, &mut timer, run, origin)?;
             finish_clock(&mut r, &config, origin)?;
@@ -533,6 +557,8 @@ struct RunArgs {
     min_seconds: Option<f64>,
     /// Where a group the run asks for comes from, in words: `--group`, or the shim's.
     asked_group: String,
+    /// What it asks of its class's `defer`.
+    defer: crate::queue::DeferAsk,
 }
 
 fn plan_into(rep: &mut Report, timer: &mut Timer, run: RunArgs, origin: bool) -> Result<()> {
@@ -545,6 +571,7 @@ fn plan_into(rep: &mut Report, timer: &mut Timer, run: RunArgs, origin: bool) ->
         kind_from,
         min_seconds,
         asked_group,
+        defer,
     } = run;
     let conf = timer.config.clone();
     let asked_background = timer.background_ask;
@@ -627,9 +654,37 @@ fn plan_into(rep: &mut Report, timer: &mut Timer, run: RunArgs, origin: bool) ->
             why_not: Some(why),
             ..Queued::default()
         },
-        Some(Prep::Queued(p)) => queued(&conf, &clock, &p, origin, &asked_group)?,
+        Some(Prep::Queued(p)) => {
+            let mut q = queued(&conf, &clock, &p, origin, &asked_group)?;
+            q.defer = defer_said(&conf, &clock, &p, &defer);
+            q
+        }
     });
     Ok(())
+}
+
+/// What the run's class's `defer` would do with it now, where it has one (held runs built).
+fn defer_said(
+    conf: &Config,
+    clock: &Clock,
+    p: &Prepared,
+    defer: &crate::queue::DeferAsk,
+) -> Option<DeferSaid> {
+    #[cfg(feature = "held")]
+    {
+        crate::held::defer::verdict(conf, clock, p.conf.classes.get(&p.class), defer)
+            .said()
+            .map(|(window, held, words)| DeferSaid {
+                window,
+                held,
+                words,
+            })
+    }
+    #[cfg(not(feature = "held"))]
+    {
+        let _ = (conf, clock, p, defer);
+        None
+    }
 }
 
 /// Where a key was set, where a file or the environment set it (None: built in).
@@ -880,6 +935,9 @@ pub fn text(r: &Report) -> String {
                 &format!("{}: {}", q.class, q.rule),
                 q.rule_from.as_ref(),
             );
+            if let Some(d) = &q.defer {
+                line("defer", &d.words, None);
+            }
             if let Some(g) = &q.group {
                 line(
                     "group",

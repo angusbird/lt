@@ -77,6 +77,10 @@ pub const GAVE_UP: i32 = 75;
 // lt's own: outside sysexits' 64 to 78, where 76 is EX_PROTOCOL (75, EX_TEMPFAIL, is meant).
 pub const TAKEN_OUT: i32 = 79;
 
+/// The exit status of a run held for its class's window in place of running (`defer`).
+// lt's own, beside 75 and 79 (sysexits' 77 is EX_NOPERM): a run that did nothing never exits 0.
+pub const DEFERRED: i32 = 77;
+
 /// One run's request, with what is known of it.
 pub struct Request<'a> {
     pub ask: Ask,

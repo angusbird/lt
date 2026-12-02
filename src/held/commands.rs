@@ -61,8 +61,10 @@ fn plan_of(c: &Config, w: &Window, clock: &Clock, held: &[Entry]) -> Result<Plan
         })
         .collect();
     let mut t = Timer::new(c.clone())?;
-    Ok(plan(w, opening, now, &shown, clock, |k| {
-        t.estimate_best(Some(k), None, None, false)
+    Ok(plan(w, opening, now, &shown, clock, |r| {
+        // A run with no kind is estimated from its command, as `lt run -- CMD` is.
+        let command = r.kind.is_none().then_some(r.argv.as_slice());
+        t.estimate_best(r.kind.as_deref(), r.units, command, false)
     }))
 }
 
@@ -93,6 +95,10 @@ fn shown_json(c: &Config, e: &Entry) -> serde_json::Value {
         "config": kept(r.config.is_some()),
         "env": r.env.iter().map(|(k, v)| (k.clone(), kept(v.is_some()))).collect::<std::collections::BTreeMap<_, _>>(),
         "notes_sha": r.notes_sha,
+        "units": r.units,
+        "note": r.note.as_deref().map(|n| words(c, n)),
+        "class": r.class,
+        "deferred": r.deferred,
         "state": e.state,
         "events": e.events.iter().map(|ev| serde_json::json!({
             "event": ev.event, "t": ev.t, "by": ev.by.as_deref().map(|b| words(c, b)),
@@ -154,6 +160,80 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
     let notes = h.notes.map(super::notes::read_given).transpose()?;
     super::notes::check(c, notes.as_ref())?;
     let clock = c.clock()?;
+    let run = hold_now(
+        c,
+        &clock,
+        Held {
+            version: super::VERSION,
+            id: 0,
+            kind: Some(h.kind.to_string()),
+            argv: h.argv.to_vec(),
+            dir: String::new(),
+            window: w.name.clone(),
+            for_: h.for_.to_string(),
+            asker: h.asker.map(String::from),
+            group: crate::queue::group_of(&c.queue, None),
+            added: 0.0,
+            host: String::new(),
+            path: None,
+            config: None,
+            env: std::collections::BTreeMap::new(),
+            notes_sha: notes.as_ref().map(|n| n.sha.clone()),
+            units: None,
+            note: None,
+            class: None,
+            deferred: None,
+        },
+        h.asker,
+        notes.as_ref(),
+    )?;
+    if let Some(f) = super::window_not_allowed(c, &w.name) {
+        eprintln!("lt: {}", super::not_allowed_words(&w.name, &f));
+    }
+    // Said before the plan is made, so a failure after it leaves no doubt that it is held.
+    if !json {
+        println!(
+            "held #{} for the window {}: {}",
+            run.id,
+            w.name,
+            run.kind_words()
+        );
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
+    let state = crate::state::ensure(&c.root)?;
+    let p = super::list(&state)
+        .and_then(|all| plan_of(c, w, &clock, &all))
+        .map_err(|e| {
+            Error(format!(
+                "#{} is held all the same (`lt queue show {}`), but its window's plan could not be made: {e}",
+                run.id, run.id
+            ))
+        })?;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"id": run.id, "window": w.name, "plan": p})
+        );
+        return Ok(());
+    }
+    for l in lines(&p, &clock) {
+        println!("{l}");
+    }
+    Ok(())
+}
+
+/// A run held now: `run` as asked (its command, window, words, and what a deferral keeps),
+/// with where it runs (inside the project), `PATH`, `LINEAR_TIME_CONFIG` and the variables
+/// `[queue.held] env` names taken as they are now; made under the held runs' lock, the
+/// configuration it is held under checked. What a project's `env` not allowed kept of it is
+/// said. (`lt queue hold`, and a run its class's `defer` holds.)
+pub(super) fn hold_now(
+    c: &Config,
+    clock: &Clock,
+    mut run: Held,
+    by: Option<&str>,
+    notes: Option<&super::notes::Notes>,
+) -> Result<Held> {
     let cwd = std::env::current_dir().map_err(|e| Error(format!("the working directory: {e}")))?;
     let root = crate::state::real_root(&c.root);
     let here = crate::state::real_root(&cwd);
@@ -191,28 +271,13 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
     // from no directory in particular.
     let under = crate::levels::named_config().map(|p| p.display().to_string());
     super::hold_under(&state, under.as_deref())?;
-    let run = super::add(
-        &state,
-        Held {
-            version: super::VERSION,
-            id: 0,
-            kind: h.kind.to_string(),
-            argv: h.argv.to_vec(),
-            dir,
-            window: w.name.clone(),
-            for_: h.for_.to_string(),
-            asker: h.asker.map(String::from),
-            group: crate::queue::group_of(&c.queue, None),
-            added: clock.epoch(),
-            host: crate::fsutil::hostname(),
-            path: var("PATH")?,
-            config,
-            env,
-            notes_sha: notes.as_ref().map(|n| n.sha.clone()),
-        },
-        h.asker,
-        notes.as_ref().map(|n| n.text.as_str()),
-    )?;
+    run.dir = dir;
+    run.added = clock.epoch();
+    run.host = crate::fsutil::hostname();
+    run.path = var("PATH")?;
+    run.config = config;
+    run.env = env;
+    let run = super::add(&state, run, by, notes.map(|n| n.text.as_str()))?;
     drop(lock);
     // A project's `env` not yet allowed kept nothing: said each time, or the run starts hours
     // later without what it needs.
@@ -223,33 +288,7 @@ pub fn cmd_hold(c: &Config, h: &Hold, json: bool) -> Result<()> {
             run.id
         );
     }
-    if let Some(f) = super::window_not_allowed(c, &w.name) {
-        eprintln!("lt: {}", super::not_allowed_words(&w.name, &f));
-    }
-    // Said before the plan is made, so a failure after it leaves no doubt that it is held.
-    if !json {
-        println!("held #{} for the window {}: {}", run.id, w.name, run.kind);
-        let _ = std::io::Write::flush(&mut std::io::stdout());
-    }
-    let p = super::list(&state)
-        .and_then(|all| plan_of(c, w, &clock, &all))
-        .map_err(|e| {
-            Error(format!(
-                "#{} is held all the same (`lt queue show {}`), but its window's plan could not be made: {e}",
-                run.id, run.id
-            ))
-        })?;
-    if json {
-        println!(
-            "{}",
-            serde_json::json!({"id": run.id, "window": w.name, "plan": p})
-        );
-        return Ok(());
-    }
-    for l in lines(&p, &clock) {
-        println!("{l}");
-    }
-    Ok(())
+    Ok(run)
 }
 
 /// `lt queue held`: each window's plan (or the one named).
@@ -367,11 +406,12 @@ pub fn cmd_show(c: &Config, id: &str, json: bool) -> Result<()> {
     }
     let clock = c.clock()?;
     let r = &e.run;
-    println!("{} {}: {}", e.tag(), r.kind, e.state.word());
+    println!("{} {}: {}", e.tag(), r.kind_words(), e.state.word());
     println!("  for: {}", words(c, &r.for_));
     if let Some(a) = &r.asker {
         println!("  asked by: {}", words(c, a));
     }
+    deferral_lines(c, r);
     println!("  window: {}", r.window);
     println!(
         "  runs: {}",
@@ -958,10 +998,10 @@ pub fn moment(conf: &Config, id: &str, end: bool) -> Result<f64> {
         .find(|x| x.minutes.is_none())
     {
         bail!(
-            "#{} before {} in its window has no estimate (no run of {:?}), so when {} would start cannot be said",
+            "#{} before {} in its window has no estimate ({}), so when {} would start cannot be said",
             before.id,
             held.tag(),
-            before.kind,
+            no_run_of(before.kind.as_deref()),
             held.tag()
         );
     }
@@ -976,10 +1016,35 @@ pub fn moment(conf: &Config, id: &str, end: bool) -> Result<f64> {
     }
     if end && row.minutes.is_none() {
         bail!(
-            "{} has no estimate (no run of {:?} or of a call like it), so when it would end cannot be said",
+            "{} has no estimate ({} or of a call like it), so when it would end cannot be said",
             held.tag(),
-            row.kind
+            no_run_of(row.kind.as_deref())
         );
     }
     Ok(if end { row.end } else { row.start })
+}
+
+/// Why a held run has no estimate, in words: no run of its kind, or of its command.
+fn no_run_of(kind: Option<&str>) -> String {
+    kind.map_or_else(
+        || "no run of its command".to_string(),
+        |k| format!("no run of {k:?}"),
+    )
+}
+
+/// What `show` says of a run its class's `defer` held: by which class and from what, and the
+/// class, units and note it keeps.
+fn deferral_lines(c: &Config, r: &Held) {
+    if let Some(d) = &r.deferred {
+        println!("  deferred by the class {}, from {}", d.class, d.from);
+    }
+    if let Some(k) = &r.class {
+        println!("  class: {k} (named when it was started)");
+    }
+    if let Some(u) = r.units {
+        println!("  units: {u}");
+    }
+    if let Some(n) = &r.note {
+        println!("  note: {}", words(c, n));
+    }
 }

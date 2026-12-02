@@ -306,6 +306,8 @@ pub struct Timer {
     pub held: serde_json::Map<String, serde_json::Value>,
     /// What a held run's starter asks of the next run, and what came of it.
     pub starter: Starter,
+    /// What the next run asks of its class's `defer`.
+    pub defer: crate::queue::DeferAsk,
 }
 
 /// What a reference in a placeholder names.
@@ -332,6 +334,7 @@ impl Timer {
             background_ask: None,
             held: serde_json::Map::new(),
             starter: Starter::default(),
+            defer: crate::queue::DeferAsk::default(),
             background: false,
             archived: false,
         })

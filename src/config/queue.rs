@@ -28,6 +28,7 @@ pub(super) fn queues_of(
                 "{at}: [queues.{name}]: windows and held runs are [queue]'s ([queue.windows.NAME], [queue.held])"
             );
         }
+        no_defer_in(name, &n.classes, at)?;
         if !n.groups.is_empty() || n.group.is_some() {
             bail!(
                 "{at}: [queues.{name}]: groups are [queue]'s; a group names its queue with uses_queue = {name:?}"
@@ -98,6 +99,7 @@ pub(super) fn queues_of(
     for (name, w) in &q.windows {
         windows.insert(name.clone(), window_of(name, w, at)?);
     }
+    defer_names_a_window(&default.classes, &windows, at)?;
     Ok(crate::queue::Queues {
         default,
         named: out,
@@ -110,6 +112,39 @@ pub(super) fn queues_of(
         held_notes_headings: q.held.notes_headings.clone().unwrap_or_default(),
         held_notes_template: q.held.notes_template.clone(),
     })
+}
+
+/// Each class's `defer` names a window that is set.
+fn defer_names_a_window(
+    classes: &std::collections::BTreeMap<String, crate::queue::Class>,
+    windows: &std::collections::BTreeMap<String, crate::queue::window::Window>,
+    at: &str,
+) -> Result<()> {
+    for (name, c) in classes {
+        if let Some(w) = &c.defer
+            && !windows.contains_key(w)
+        {
+            bail!(
+                "{at}: [queue.classes.{name}] defer = {w:?}, which is no window: set [queue.windows.{w}], or name one that is"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// No class of `[queues.NAME]` defers: windows and held runs are `[queue]`'s. Checked in each
+/// level's file as it is read, and in the levels combined.
+pub(super) fn no_defer_in(
+    name: &str,
+    classes: &std::collections::BTreeMap<String, super::file::ClassT>,
+    at: &str,
+) -> Result<()> {
+    if classes.values().any(|c| c.defer.is_some()) {
+        bail!(
+            "{at}: [queues.{name}]: windows and held runs are [queue]'s, a class's defer with them ([queue.windows.NAME], [queue.classes.NAME] defer)"
+        );
+    }
+    Ok(())
 }
 
 /// `[queue.held] notes`: whether a hold takes notes, and must.
@@ -368,5 +403,6 @@ pub(super) fn class_of(
         auto,
         max_slowdown: c.max_slowdown,
         background: c.background.unwrap_or(false),
+        defer: c.defer.clone(),
     })
 }

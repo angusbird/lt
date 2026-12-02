@@ -13,7 +13,7 @@ fn entry(id: u64, kind: &str) -> Entry {
         run: Held {
             version: super::VERSION,
             id,
-            kind: kind.into(),
+            kind: Some(kind.into()),
             argv: vec!["true".into()],
             dir: ".".into(),
             window: "night".into(),
@@ -26,6 +26,10 @@ fn entry(id: u64, kind: &str) -> Entry {
             config: None,
             env: std::collections::BTreeMap::new(),
             notes_sha: None,
+            units: None,
+            note: None,
+            class: None,
+            deferred: None,
         },
         state: State::Held,
         events: vec![Event {
@@ -74,10 +78,12 @@ fn a_borrowed_estimate_is_said_to_be_one_and_counted() {
         end_by: now + 9000.0,
     };
     let held = [entry(1, "ci"), entry(2, "long-main"), entry(3, "new")];
-    let p = plan(&window(), o, now, &held, &clock, |k| match k {
-        "ci" => Some(est(30.0, None)),
-        "long-main" => Some(est(58.0, Some("long"))),
-        _ => None,
+    let p = plan(&window(), o, now, &held, &clock, |r| {
+        match r.kind.as_deref().unwrap_or_default() {
+            "ci" => Some(est(30.0, None)),
+            "long-main" => Some(est(58.0, Some("long"))),
+            _ => None,
+        }
     });
     assert_eq!(p.rows.len(), 3);
     assert!(estimate_words(&p.rows[0]).ends_with("from 4 runs of `x`)"));

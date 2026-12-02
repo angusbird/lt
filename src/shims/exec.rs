@@ -476,6 +476,11 @@ pub fn exec_shim(here: Option<&Path>, name: &str, args: &[String]) -> i32 {
             }
             timer.queue_ask = t.ask;
             timer.background_ask = t.shim.background;
+            timer.defer = crate::queue::DeferAsk {
+                off: (!t.shim.defer).then_some(crate::queue::OFF_SHIM),
+                for_: None,
+                shim: Some(name.to_string()),
+            };
             timer.run_kept_over(
                 t.kind.as_deref(),
                 &t.cmd,

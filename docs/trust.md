@@ -75,12 +75,13 @@ a key in no row applies at once:
 | shims | `shims.NAME.then` | it is `"run"` | lets a run that has waited its longest go where a farther level fails it |
 | shims | `shims.NAME.enabled` | it is `false`, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.background` | it is `false`, of a `shims.NAME` a farther level sets | gives a shim's runs the usual priority where a farther level puts them in the background |
+| shims | `shims.NAME.defer` | it is `false`, of a `shims.NAME` a farther level sets | runs its calls now where a farther level's class defers them to a window |
 | shims | `shims.NAME.tty_only` | it is `true`, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.only` | it changes what a farther level set, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.skip` | it changes what a farther level set, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.nested` | it is `"pass"`, of a `shims.NAME` a farther level sets | times fewer of a farther level's shim's calls, which then do not wait |
 | shims | `shims.NAME.group` | it changes what a farther level set, of a `shims.NAME` a farther level sets | puts a farther level's shim's runs in another group |
-| shims | `shims.NAME.kind` | it changes what a farther level set, of a `shims.NAME` a farther level sets | gives a farther level's shim's runs another kind, which a class may not match |
+| shims | `shims.NAME.kind` | it changes what a farther level set, of a `shims.NAME` a farther level sets | gives a farther level's shim's runs another kind, by which a class may make them wait or defer them |
 | shims | `groups.NAME.enabled` | it is `false` | switches off every shim of the group, whichever level defines it |
 
 **A window, for a drain.** A `queue.windows.NAME` that no farther level sets applies at once,
@@ -89,6 +90,14 @@ window only from your own levels and from project files (the project's own, or a
 directory's) you have allowed: a window that a file never allowed sets or changes starts
 nothing by a drain, which refuses it, naming the file and `lt allow`; and a drain refuses to
 run under a file you allowed that has changed since ([held runs](queue/held.md)).
+
+**A run deferred to a window.** A class's `defer` holds a run of yours for a window in place of
+running it, so no run is deferred while any linear-time file that applies to it (the project's,
+a directory's, with the shims file beside each) is not allowed, or has changed since: the run
+goes now, naming the file. Allowing a project trusts its record too, which `lt allow` does not
+read: runs the project commits to its record later, after you allowed it, can move one of yours
+into a class that defers by expected length (`when`), and nothing asks you again
+([deferred by its class](queue/held.md#deferred-by-its-class)).
 
 "Outside the project" is asked of the file
 system, links followed: a data directory or a files tracker's `dir` that is a link leading

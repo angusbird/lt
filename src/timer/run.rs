@@ -55,6 +55,9 @@ impl Timer {
             .and_then(|s| s.parse().ok())
             .unwrap_or(0);
         let id = fsutil::unique();
+        // As asked, kept where its class's `defer` holds it in place of running.
+        #[cfg(feature = "held")]
+        let asked = (kind, note);
         let ask = std::mem::take(&mut self.queue_ask);
         let Plan {
             shown,
@@ -89,6 +92,24 @@ impl Timer {
                     after: false
                 }
         );
+        #[cfg(feature = "held")]
+        if let Some(crate::queue::Prep::Queued(p)) = &queue
+            && let Some(code) = crate::held::defer::at_start(
+                &self.config,
+                &self.clock,
+                p,
+                &std::mem::take(&mut self.defer),
+                &crate::held::defer::Run {
+                    kind: asked.0,
+                    argv: command,
+                    units,
+                    note: asked.1,
+                },
+                speaks,
+            )
+        {
+            return code;
+        }
         if waiting.is_some()
             && speaks
             && let Some(words) = crate::levels::classes_held(&self.config.levels)

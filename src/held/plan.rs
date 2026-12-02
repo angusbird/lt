@@ -16,7 +16,8 @@ use crate::timer::Estimate;
 #[derive(Clone, Debug, Serialize)]
 pub struct Row {
     pub id: u64,
-    pub kind: String,
+    /// None for a run with no kind.
+    pub kind: Option<String>,
     #[serde(rename = "for")]
     pub for_: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,7 +61,7 @@ pub fn plan(
     now: f64,
     held: &[Entry],
     clock: &Clock,
-    mut estimate: impl FnMut(&str) -> Option<Estimate>,
+    mut estimate: impl FnMut(&super::Held) -> Option<Estimate>,
 ) -> Plan {
     let from = opening.open.max(now);
     let mine: Vec<&Entry> = held
@@ -76,7 +77,7 @@ pub fn plan(
     let mut warnings = vec![];
     let (mut none, mut borrowed) = (vec![], vec![]);
     for e in mine {
-        let est = estimate(&e.run.kind);
+        let est = estimate(&e.run);
         let (m, hi) = est.as_ref().map_or((0.0, 0.0), |e| (e.minutes, e.high));
         // The lane free first takes the next run, at the usual estimate and at the slow end.
         let lane = |f: &[f64]| {
@@ -202,7 +203,7 @@ pub fn lines(p: &Plan, clock: &Clock) -> Vec<String> {
         out.push(format!(
             "  #{} {} for {:?}{asker}: {}; {} to {}",
             r.id,
-            r.kind,
+            r.kind.as_deref().unwrap_or("no kind"),
             r.for_,
             estimate_words(r),
             clock.show(r.start, None),

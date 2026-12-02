@@ -36,7 +36,7 @@ pub fn cmd_run(
     units: Option<f64>,
     note: Option<&str>,
     quiet: bool,
-    (ask, background): (crate::queue::Ask, Option<bool>),
+    (ask, background, defer): (crate::queue::Ask, Option<bool>, crate::queue::DeferAsk),
 ) -> Result<i32> {
     if let Some(k) = kind {
         kind_ok(k)?;
@@ -49,6 +49,7 @@ pub fn cmd_run(
         Ok(mut t) => Ok({
             t.queue_ask = ask;
             t.background_ask = background;
+            t.defer = defer;
             t.run(
                 kind,
                 command,
