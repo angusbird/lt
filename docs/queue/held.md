@@ -151,9 +151,16 @@ their starts read that one. Under them, the whole, and warnings:
 - the runs ending after `end_by`, at their estimates or only at the slow end of their ranges;
 - a run with no estimate (no run of its kind, or of a call like it): the times after it are a
   floor;
-- a run whose estimate is drawn from **a wider family**, not from runs of its own kind. Its
-  line says so (``from the wider family `cargo`, not this kind's own``), and the warning counts
-  it, since a new kind of run can take far longer than its family;
+- a run whose estimate would rest on **one other call alone** (its call's family holds runs of
+  a single call, not its own): it is not planned by, and the run has no estimate, its line saying
+  which call (``no estimate: the only runs like it are of one other call, `wrap --raw` (1
+  run)``). A wrapper's quick run would otherwise lend its seconds to a step of hours. Its very
+  call's runs under other kinds are taken, since the same command is the best evidence short of
+  the kind's own; a family of one call is another command that shares a first word;
+- a run whose estimate is **borrowed** ([estimates](../estimates.md)), from its call's runs
+  under other kinds or from a family of calls, not from runs of its own kind. Its line says so
+  (``borrowed: from 40 similar calls (`cargo`), none of `nightly`'s own``), and the warning
+  counts it, since a new kind of run can take far longer than those it borrows from;
 - a run that names a class (one its class deferred) that is no longer set: it would queue as a
   class of its own, one at a time;
 - a run that would wait in the class `default` while the queue has other classes (none of them
@@ -164,7 +171,11 @@ their starts read that one. Under them, the whole, and warnings:
 - two windows that overlap and both hold runs: **each window is planned on its own,** as if it
   had the machine alone, so the times of each are as if the other were not there.
 
-The plan is made from the estimates alone. A held run is started through the queue when its
+Each run is estimated as its start will estimate it, by its kind and its command, and from
+the background's runs where the class it would wait in runs it at the background's priority
+(`background = true`), so the plan's figure is the one its start keeps and `mine` and
+`summary` compare with (marked `(borrowed)` there where it was). The plan is
+made from the estimates alone. A held run is started through the queue when its
 turn comes, as `lt run --queue` starts one, so it may also wait there on what else is running
 then; no plan made now can see that.
 

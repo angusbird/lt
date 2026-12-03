@@ -93,8 +93,19 @@ pub fn cmd_estimate(
     };
     // An idle moment: a rebuild that is due and fits the budget is done first.
     t.rebuild_if_due(true);
-    let e = t.estimate_best(kind, units, cmd, explain);
+    let mut e = t.estimate_best(kind, units, cmd, explain);
     let label = kind.map_or_else(|| t.signature(command).0, String::from);
+    // Whose runs it rests on, where it is borrowed: the newest few, for `--explain`.
+    let rests = match (&mut e, explain) {
+        (Some(e), true) => {
+            let r = t.rests_on(e, RESTS_SHOWN);
+            if let Some(x) = e.explain.as_mut().and_then(Value::as_object_mut) {
+                x.insert("rests_on".into(), json!(r.as_ref().map(|r| &r.0)));
+            }
+            r
+        }
+        _ => None,
+    };
     if bare {
         let Some(e) = e else {
             bail!("nothing in the record to estimate {label:?}")
@@ -122,11 +133,65 @@ pub fn cmd_estimate(
         println!("{}", t.say(&label, e.as_ref()));
         if explain && let Some(e) = &e {
             print!("{}", explanation(&t, e));
+            print!("{}", rests_words(&t, e, rests.as_ref()));
             let family = t.family_of(kind, command);
             println!("{}", under_load(&t.load_fit(&family)));
         }
     }
     Ok(())
+}
+
+/// How many of the runs a borrowed estimate rests on `--explain` names.
+const RESTS_SHOWN: usize = 5;
+
+/// `--explain`'s words on whose runs an estimate rests on: its own, or, borrowed, the newest
+/// runs of the call or family it is borrowed from, each with its call, its kind, when it ended
+/// and how long it took, and how many more.
+fn rests_words(
+    t: &Timer,
+    e: &Estimate,
+    rests: Option<&(Vec<crate::timer::RestsOn>, usize)>,
+) -> String {
+    let Some(b) = &e.borrowed else {
+        return format!(
+            "  own: rests on {} run{} of {}\n",
+            e.runs,
+            if e.runs == 1 { "" } else { "s" },
+            if e.basis.starts_with("runs of `") {
+                e.basis
+                    .split('`')
+                    .nth(1)
+                    .map_or_else(|| "its kind".to_string(), |k| format!("`{k}`"))
+            } else {
+                "this call".to_string()
+            }
+        );
+    };
+    let mut out = format!(
+        "  borrowed: rests on {} run{} of {} call{}, {}:\n",
+        e.runs,
+        if e.runs == 1 { "" } else { "s" },
+        b.calls,
+        if b.calls == 1 { "" } else { "s" },
+        b.not_whose()
+    );
+    if let Some((shown, more)) = rests {
+        for r in shown {
+            out.push_str(&format!(
+                "    {}{}, ended {}, took {}\n",
+                r.call,
+                r.kind
+                    .as_ref()
+                    .map_or_else(String::new, |k| format!(" (kind `{k}`)")),
+                t.clock.show(r.t1, Some(crate::clock::Form::Datetime)),
+                duration(r.minutes, false)
+            ));
+        }
+        if *more > 0 {
+            out.push_str(&format!("    and {more} more\n"));
+        }
+    }
+    out
 }
 
 /// `--explain`'s line on load: the slope the queue's `auto` reads, or why it has none.

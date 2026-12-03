@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ALPHA, Estimate, Model, Run, SHRINK, background_history};
+use super::{ALPHA, Borrowed, Estimate, Model, Run, SHRINK, background_history};
 
 /// One node of the tree of averages.
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
@@ -133,6 +133,26 @@ pub(crate) fn tree_estimate_by(
             let Some(mut e) = expect_by(model.tree(&name), &path, units, how) else {
                 continue;
             };
+            e.borrowed = borrowed(model.tree(&name), &path, kind, &e).map(|mut b| {
+                b.history.clone_from(&name);
+                b
+            });
+            // A kind whose own runs are in another history (another machine's, or this one's
+            // other): said, so it is never said to have none.
+            if let (Some(k), Some(b)) = (kind, e.borrowed.as_mut()) {
+                let own = vec!["kind".to_string(), k.to_string()];
+                let others: Vec<String> = model.m.keys().filter(|n| **n != name).cloned().collect();
+                b.own_on = others
+                    .into_iter()
+                    .find(|n| expect_by(model.tree(n), &own, units, how).is_some());
+            }
+            if let Some(b) = e.borrowed.as_ref().filter(|b| b.from == "call") {
+                e.basis = e.basis.replacen(
+                    "runs of the same call",
+                    &format!("runs of the call `{}` under other kinds", b.words),
+                    1,
+                );
+            }
             if name != here {
                 let k = speed(model, here, &name, Some(&path));
                 let f = k.unwrap_or(1.0);
@@ -168,6 +188,29 @@ pub(crate) fn tree_estimate_by(
         }
     }
     None
+}
+
+/// Whether the tree's answer on `path` is borrowed, and from what: a kind asked about that its
+/// call path answered (its very call under other kinds, or a family of it), or a call answered
+/// by a family of it. `calls` is set by the timer, which has the record.
+fn borrowed(tree: &Node, path: &[String], kind: Option<&str>, e: &Estimate) -> Option<Borrowed> {
+    let found = walk(tree, path);
+    let (len, _) = *found.last()?;
+    let whole = len == path.len();
+    let on_call = path.first().is_some_and(|w| w == "call");
+    if !on_call || (whole && kind.is_none()) {
+        return None;
+    }
+    Some(Borrowed {
+        from: if whole { "call" } else { "family" }.to_string(),
+        words: path[1..len].join(" "),
+        runs: e.runs,
+        calls: u32::from(whole),
+        call: None,
+        asked: kind.map(String::from),
+        history: String::new(),
+        own_on: None,
+    })
 }
 
 /// How this machine's minutes stand to another's, over every call both have run (None with
@@ -448,7 +491,7 @@ fn expect_by(tree: &Node, path: &[String], units: Option<f64>, how: Answer) -> O
         explain: None,
         now: 0.0,
         ends: 0.0,
-        borrowed: (!whole).then_some(name),
+        borrowed: None,
     })
 }
 

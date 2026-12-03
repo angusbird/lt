@@ -24,7 +24,9 @@ braces are optional: `{{ now }}` is `{{now}}`.
 cargo test -p core` would be. "The latest finished run" counts a run that failed: it
 finished. An estimate learns only from runs that ended well. `lt stamp --background` answers
 every estimate as for a run at the background's priority, from the history of such runs ([the
-queue](queue/README.md)).
+queue](queue/README.md)). An estimate that is borrowed, from runs of another kind or of a family
+of calls ([estimates](estimates.md)), fills its placeholder as any other, and `lt stamp` says
+once on standard error which placeholder it was and what the estimate rests on.
 
 **Forms**, after a `|`:
 

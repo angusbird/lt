@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use common::Project;
+use common::{MadeUp, Project};
 use linear_time::queue::Ticket;
 
 const QUEUE: &str = "[queue]\npoll = \"0.05 s\"\nage_step = \"0 s\"\n\
@@ -95,6 +95,7 @@ fn hold_fit(
         load_share: None,
         run: None,
         root: None,
+        borrowed: None,
     };
     std::fs::write(
         dir.join(format!("{}.json", t.id)),
@@ -250,6 +251,48 @@ fn two_outer_runs_at_once_are_each_told_once() {
     assert!(a.status.success() && b.status.success(), "{ea}\n{eb}");
     assert_eq!(ea.matches("does not wait its turn").count(), 1, "{ea}");
     assert_eq!(eb.matches("does not wait its turn").count(), 1, "{eb}");
+}
+
+/// A waiter whose estimate is borrowed says so where `lt queue` gives how long it will take, and
+/// `--json` gives what it is borrowed from.
+#[test]
+fn the_queue_says_a_waiters_estimate_is_borrowed() {
+    let p = allowed("");
+    for (call, m) in [
+        ("tool run alpha", 1.0),
+        ("tool run beta", 2.0),
+        ("tool run gamma", 3.0),
+    ] {
+        for _ in 0..3 {
+            p.made_up(MadeUp::call(call, m));
+        }
+    }
+    let _holder = hold(&p, None, "heavy", "checks");
+    let waiter = start(
+        &p,
+        &["run", "--queue", "bless", "--", "tool", "run", "delta"],
+        &[],
+    );
+    waiter.queued("the waiter's first word");
+    let o = p.ok(&["queue"]);
+    let line = o
+        .lines()
+        .find(|l| l.contains("waiting heavy `bless`"))
+        .unwrap_or_else(|| panic!("{o}"));
+    assert!(
+        line.contains("once started (borrowed from the family `tool run`)"),
+        "{line}"
+    );
+    let v: serde_json::Value = serde_json::from_str(&p.ok(&["queue", "--json"])).unwrap();
+    // The same object, of the same key, as `lt estimate --json` and a window's plan give.
+    let all = v.to_string();
+    assert!(
+        all.contains(
+            "\"borrowing\":{\"calls\":3,\"from\":\"family\",\"runs\":9,\"words\":\"tool run\"}"
+        ),
+        "{v}"
+    );
+    assert!(!all.contains("\"borrowed\""), "{v}");
 }
 
 #[test]

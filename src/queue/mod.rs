@@ -447,6 +447,11 @@ pub struct Ticket {
     /// waiting runs by kind; absent on an older lt's ticket.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// What its estimate (`expected`) is borrowed from, where it is not from runs of its own
+    /// kind or call (the family `cargo`, say): `borrowing`, the object `lt estimate --json`
+    /// gives; absent where it is its own, and on an older lt's ticket.
+    #[serde(default, rename = "borrowing", skip_serializing_if = "Option::is_none")]
+    pub borrowed: Option<crate::timer::Borrowed>,
 }
 
 impl Ticket {

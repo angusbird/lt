@@ -181,7 +181,15 @@ impl Timer {
         };
         // Its turn come, a held run's starter has the last word before the command starts.
         if let Some(mut before) = self.starter.before.take()
-            && let Some(leave) = before(e.as_ref().map(|e| e.minutes))
+            && let Some(leave) = before(
+                // The estimate it keeps is the one its window's plan takes: none where it would
+                // rest on one other call alone.
+                e.as_ref().filter(|e| {
+                    !e.borrowed
+                        .as_ref()
+                        .is_some_and(super::Borrowed::too_thin_to_plan_by)
+                }),
+            )
         {
             let now = self.clock.epoch();
             let (class, group, since) = match waiting {

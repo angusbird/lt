@@ -93,7 +93,67 @@ impl Timer {
                 e
             });
         self.model = Some(model);
-        found
+        found.map(|mut e| {
+            if let Some(b) = e.borrowed.as_mut() {
+                let calls = self.calls_under(&b.words, &b.history);
+                if b.from == "family" {
+                    b.calls = u32::try_from(calls.len()).unwrap_or(u32::MAX);
+                }
+                b.call = match (b.from.as_str(), calls.len()) {
+                    ("call", _) => Some(b.words.clone()),
+                    (_, 1) => calls.into_iter().next(),
+                    _ => None,
+                };
+            }
+            e
+        })
+    }
+
+    /// Whose runs a borrowed estimate rests on: the newest `shown` of the runs that ended well
+    /// of the call or the family it is borrowed from (`call` less the kind's own, which it has
+    /// none of), in the history that answered, and how many more; None where it is its own.
+    pub fn rests_on(&mut self, e: &Estimate, shown: usize) -> Option<(Vec<super::RestsOn>, usize)> {
+        let b = e.borrowed.as_ref()?;
+        let want: Vec<&str> = b.words.split(' ').collect();
+        let mut runs: Vec<super::RestsOn> = self
+            .records()
+            .iter()
+            .filter(|r| !r.is_summary() && r.exit == Some(0) && r.history() == b.history)
+            .filter(|r| {
+                r.sig.as_deref().is_some_and(|sig| {
+                    if b.from == "call" {
+                        sig == b.words
+                    } else {
+                        sig.split(' ').take(want.len()).eq(want.iter().copied())
+                    }
+                })
+            })
+            .filter_map(|r| {
+                Some(super::RestsOn {
+                    call: r.sig.clone()?,
+                    kind: r.named_kind().map(String::from),
+                    t1: r.t1?,
+                    minutes: r.minutes?,
+                })
+            })
+            .collect();
+        runs.sort_by(|a, b| b.t1.total_cmp(&a.t1));
+        let more = runs.len().saturating_sub(shown);
+        runs.truncate(shown);
+        Some((runs, more))
+    }
+
+    /// The calls (their words) of the runs that teach one history's tree (the one that
+    /// answered) under these first words: those that ended well, whose call begins with them.
+    pub fn calls_under(&mut self, words: &str, history: &str) -> BTreeSet<String> {
+        let want: Vec<&str> = words.split(' ').collect();
+        self.records()
+            .iter()
+            .filter(|r| !r.is_summary() && r.exit == Some(0) && r.history() == history)
+            .filter_map(|r| r.sig.as_deref())
+            .filter(|sig| sig.split(' ').take(want.len()).eq(want.iter().copied()))
+            .map(String::from)
+            .collect()
     }
 
     /// How a family's runs took longer under load (the queue's `auto`), from the runs of the
@@ -477,6 +537,7 @@ impl Timer {
             p.me.expected = estimate.as_ref().map(|e| e.minutes);
         }
         if let Some(crate::queue::Prep::Queued(p)) = &mut queue {
+            p.me.borrowed = estimate.as_ref().and_then(|e| e.borrowed.clone());
             p.me.background = self.background;
             if self.background {
                 p.me.load_share = self.load_share(kind.as_deref(), &sig);
@@ -513,19 +574,31 @@ pub(super) fn said(clock: &Clock, label: &str, e: Option<&Estimate>) -> String {
     } else {
         String::new()
     };
-    let mut basis = e.basis.clone();
-    if e.runs == 1 {
-        basis = basis
-            .replacen("runs of", "run of", 1)
-            .replacen("similar calls", "similar call", 1);
-    }
+    let (borrowed, whose) = e
+        .borrowed
+        .as_ref()
+        .map_or((String::new(), String::new()), |b| {
+            ("borrowed: ".to_string(), format!(", {}", b.not_whose()))
+        });
     format!(
-        "{label}: now {}, about {}, ending about {} {zone} (from {} {basis}{span})",
+        "{label}: now {}, about {}, ending about {} {zone} ({borrowed}from {} {}{whose}{span})",
         clock.show(now, None),
         duration(e.minutes, false),
         clock.show(now + e.minutes * 60.0, None),
-        e.runs
+        e.runs,
+        basis_words(e)
     )
+}
+
+/// An estimate's basis as a line says it: `run of` where it rests on one.
+pub fn basis_words(e: &Estimate) -> String {
+    if e.runs == 1 {
+        e.basis
+            .replacen("runs of", "run of", 1)
+            .replacen("similar calls", "similar call", 1)
+    } else {
+        e.basis.clone()
+    }
 }
 
 /// What a run would be, before it starts: `Timer::plan`.

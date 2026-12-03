@@ -28,6 +28,28 @@ keeps are what a version number promises.
   attempt's output begins (`log_from`); a log kept by lt 1.1.0 is printed whole, as before, and
   that is said. A script that read the whole log reads it with `--all`, which heads each attempt
   with a line of its own.
+- An estimate that does not rest on runs of what was asked is **borrowed**, and says so
+  wherever it is shown. A kind with no run of its own answered by its call's runs under other
+  kinds, or by a family of calls, and a call answered by a family:
+  - `lt estimate` and `lt run` begin the bracket with `borrowed:` and say whose own it is not;
+    `--json` gains `borrowing` (null where the estimate is its own), and a call answered by its
+    own runs under other kinds says so in `basis`, where it said "runs of the same call";
+    `--explain` names the newest five runs it rests on (`rests_on` in `--json`), all of the
+    history that answered.
+  - `lt queue` adds `(borrowed from ...)` to the expected end; a ticket keeps `borrowing`.
+  - `lt queue mine` and `lt queue summary` add `(borrowed)` after the figure a run was compared
+    with; `--json` gives its `borrowing`.
+  - `lt stamp` fills such a placeholder as before and says it once on standard error.
+  - A window's plan marks it, and counts it in its warning. Its `--json` keeps `borrowed`
+    as lt 1.1.0 gave it, the words borrowed from (now for a call's runs under other kinds too),
+    and adds `borrowing`, the object the rest give.
+- A window's plan estimates each held run as its start does, by its kind and its command (it
+  used the kind alone where there was one), so the plan, the start and `lt queue mine` give
+  one figure. **A held run whose estimate would rest on one other call alone** (its call's
+  family holds runs of a single call) has none in the plan, which says why; its start keeps
+  none either. A held run whose class runs it at the background's priority is planned from the
+  background's runs, as it starts. So `{{queue start #N}}` and `{{queue end #N}}` for it, and for the runs after it
+  in its window, now fail where they gave a time.
 
 ### Fixed
 

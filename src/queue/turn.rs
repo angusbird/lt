@@ -260,6 +260,7 @@ pub fn prepare_in(
         load_share: None,
         run: None,
         root: None,
+        borrowed: None,
     };
     Prep::Queued(Box::new(Prepared {
         conf: conf.clone(),

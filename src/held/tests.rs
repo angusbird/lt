@@ -52,7 +52,16 @@ fn est(minutes: f64, borrowed: Option<&str>) -> Estimate {
         explain: None,
         now: 0.0,
         ends: 0.0,
-        borrowed: borrowed.map(String::from),
+        borrowed: borrowed.map(|words| crate::timer::Borrowed {
+            from: "family".into(),
+            words: words.into(),
+            runs: 4,
+            calls: 3,
+            call: None,
+            asked: Some("long-main".into()),
+            history: "test-machine".into(),
+            own_on: None,
+        }),
     }
 }
 
@@ -88,7 +97,8 @@ fn a_borrowed_estimate_is_said_to_be_one_and_counted() {
     assert_eq!(p.rows.len(), 3);
     assert!(estimate_words(&p.rows[0]).ends_with("from 4 runs of `x`)"));
     assert!(
-        estimate_words(&p.rows[1]).contains("from the wider family `long`, not this kind's own"),
+        estimate_words(&p.rows[1])
+            .contains("borrowed: from 4 runs of `x`, none of `long-main`'s own"),
         "{}",
         estimate_words(&p.rows[1])
     );
@@ -96,7 +106,7 @@ fn a_borrowed_estimate_is_said_to_be_one_and_counted() {
     assert!(
         p.warnings
             .iter()
-            .any(|w| w.starts_with("#2 has an estimate from a wider family")),
+            .any(|w| w.starts_with("#2 has a borrowed estimate")),
         "{:?}",
         p.warnings
     );

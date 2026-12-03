@@ -63,6 +63,219 @@ fn a_new_call_leans_on_its_family() {
     assert!(m > 10.0 && m < 40.0, "{e}");
 }
 
+/// Runs of three calls that share two words, three each: the family a new call or kind may
+/// borrow from (the shape of a new long-running kind whose call shares its first words with many
+/// short ones).
+fn family_of_three(p: &Project) {
+    for (call, m) in [
+        ("tool run alpha", 1.0),
+        ("tool run beta", 2.0),
+        ("tool run gamma", 3.0),
+    ] {
+        for _ in 0..3 {
+            p.made_up(MadeUp::call(call, m));
+        }
+    }
+}
+
+/// A kind with no run of its own, answered by its call's family, is borrowed: `--json` says from
+/// what (`family`), its words, its runs and how many calls they are of, and the line says
+/// `borrowed:` and whose own it is not. The numbers are as before.
+#[test]
+fn a_new_kind_answered_by_its_calls_family_is_borrowed() {
+    let p = Project::utc();
+    family_of_three(&p);
+    let e = estimate(&p, &["fresh", "--", "tool", "run", "delta"]);
+    let b = &e["borrowing"];
+    assert_eq!(b["from"], "family", "{e}");
+    assert_eq!(b["words"], "tool run", "{e}");
+    assert_eq!(b["runs"], 9, "{e}");
+    assert_eq!(b["calls"], 3, "{e}");
+    assert!(
+        e["basis"]
+            .as_str()
+            .unwrap()
+            .starts_with("similar calls (`tool run`)"),
+        "{e}"
+    );
+    let line = p.ok(&["estimate", "fresh", "--", "tool", "run", "delta"]);
+    assert!(
+        line.contains("(borrowed: from 9 similar calls (`tool run`)")
+            && line.contains(", none of `fresh`'s own"),
+        "{line}"
+    );
+    // A call alone, answered by a prefix: borrowed, none of this call's own.
+    let line = p.ok(&["estimate", "--", "tool", "run", "delta"]);
+    assert!(
+        line.contains("borrowed:") && line.contains("none of this call's own"),
+        "{line}"
+    );
+    // Its own: nothing said, and `borrowed` null.
+    let e = estimate(&p, &["--", "tool", "run", "alpha"]);
+    assert!(e["borrowing"].is_null(), "{e}");
+    assert!(
+        !p.ok(&["estimate", "--", "tool", "run", "alpha"])
+            .contains("borrowed")
+    );
+}
+
+/// A kind with no run of its own whose very call has runs under other kinds is answered by those
+/// runs: borrowed `from: call`, one call, said as the call's runs under other kinds (the shape of
+/// a wrapper script many kinds share).
+#[test]
+fn a_new_kind_answered_by_its_call_under_other_kinds_is_borrowed() {
+    let p = Project::utc();
+    for _ in 0..4 {
+        p.made_up(MadeUp {
+            kind: Some("older"),
+            ..MadeUp::call("wrap.sh go", 0.5)
+        });
+    }
+    let e = estimate(&p, &["newer", "--", "wrap.sh", "go"]);
+    let b = &e["borrowing"];
+    assert_eq!(b["from"], "call", "{e}");
+    assert_eq!(b["words"], "wrap.sh go", "{e}");
+    assert_eq!(b["runs"], 4, "{e}");
+    assert_eq!(b["calls"], 1, "{e}");
+    let line = p.ok(&["estimate", "newer", "--", "wrap.sh", "go"]);
+    assert!(
+        line.contains("(borrowed: from 4 runs of the call `wrap.sh go` under other kinds")
+            && line.contains(", none of `newer`'s own"),
+        "{line}"
+    );
+    // The kind's own runs, once it has them, answer as its own.
+    for _ in 0..3 {
+        p.made_up(MadeUp {
+            kind: Some("newer"),
+            ..MadeUp::call("wrap.sh go", 30.0)
+        });
+    }
+    let e = estimate(&p, &["newer", "--", "wrap.sh", "go"]);
+    assert!(e["borrowing"].is_null(), "{e}");
+}
+
+/// A call whose own runs all failed teaches nothing, so its family answers: borrowed (the shape
+/// of a long scenario whose earlier runs had all failed).
+#[test]
+fn a_call_whose_runs_all_failed_borrows_from_its_family() {
+    let p = Project::utc();
+    family_of_three(&p);
+    for _ in 0..3 {
+        p.made_up(MadeUp {
+            exit: 1,
+            ..MadeUp::call("tool run slow", 240.0)
+        });
+    }
+    let e = estimate(&p, &["--", "tool", "run", "slow"]);
+    assert_eq!(e["borrowing"]["from"], "family", "{e}");
+    assert_eq!(e["borrowing"]["calls"], 3, "{e}");
+}
+
+/// `--explain` says whose runs a borrowed answer rests on: the newest five, each with its kind or
+/// call and how long it took, and how many more; an own answer says it rests on its own.
+#[test]
+fn explain_says_whose_runs_a_borrowed_estimate_rests_on() {
+    let p = Project::utc();
+    family_of_three(&p);
+    let words = p.ok(&[
+        "estimate",
+        "--explain",
+        "fresh",
+        "--",
+        "tool",
+        "run",
+        "delta",
+    ]);
+    assert!(
+        words.contains("borrowed: rests on 9 runs of 3 calls, none of `fresh`'s own"),
+        "{words}"
+    );
+    assert_eq!(words.matches("    tool run ").count(), 5, "{words}");
+    assert!(words.contains("and 4 more"), "{words}");
+    let v = estimate(&p, &["--explain", "fresh", "--", "tool", "run", "delta"]);
+    assert_eq!(
+        v["explain"]["rests_on"].as_array().map(Vec::len),
+        Some(5),
+        "{v}"
+    );
+    let words = p.ok(&["estimate", "--explain", "--", "tool", "run", "alpha"]);
+    assert!(
+        words.contains("own: rests on 3 runs of this call"),
+        "{words}"
+    );
+}
+
+/// A borrowed figure counts and lists the runs of the history that answered alone: a family
+/// whose runs here are of one call, beside another call's runs on another machine, rests on that
+/// one call (`calls` 1, so too thin to plan by), and `--explain` names its runs, none of the
+/// other machine's.
+#[test]
+fn a_borrowed_estimate_counts_and_lists_only_the_runs_it_rests_on() {
+    let p = Project::utc();
+    for _ in 0..3 {
+        p.made_up(MadeUp::call("tool run alpha", 1.0));
+        p.made_up(MadeUp {
+            machine: "far-away",
+            ..MadeUp::call("tool run beta", 9.0)
+        });
+    }
+    let e = estimate(&p, &["fresh", "--", "tool", "run", "delta"]);
+    let b = &e["borrowing"];
+    assert_eq!(b["from"], "family", "{e}");
+    assert_eq!(b["runs"], 3, "{e}");
+    assert_eq!(b["calls"], 1, "{e}");
+    assert_eq!(b["call"], "tool run alpha", "{e}");
+    let words = p.ok(&[
+        "estimate",
+        "--explain",
+        "fresh",
+        "--",
+        "tool",
+        "run",
+        "delta",
+    ]);
+    assert!(
+        words.contains("borrowed: rests on 3 runs of 1 call,"),
+        "{words}"
+    );
+    assert_eq!(words.matches("    tool run alpha").count(), 3, "{words}");
+    assert!(!words.contains("tool run beta"), "{words}");
+    assert!(!words.contains("more"), "{words}");
+}
+
+/// A kind whose own runs are on another machine, answered here by its call under other kinds, is
+/// not said to have none of its own: its own are named as elsewhere.
+#[test]
+fn a_kind_whose_own_runs_are_elsewhere_is_not_said_to_have_none() {
+    let p = Project::utc();
+    for _ in 0..3 {
+        p.made_up(MadeUp {
+            kind: Some("fresh"),
+            machine: "far-away",
+            ..MadeUp::call("tool run delta", 50.0)
+        });
+        p.made_up(MadeUp {
+            kind: Some("other"),
+            ..MadeUp::call("tool run delta", 1.0)
+        });
+    }
+    let line = p.ok(&["estimate", "fresh", "--", "tool", "run", "delta"]);
+    assert!(
+        line.contains("none of `fresh`'s own here: its own are on far-away"),
+        "{line}"
+    );
+    let words = p.ok(&[
+        "estimate",
+        "--explain",
+        "fresh",
+        "--",
+        "tool",
+        "run",
+        "delta",
+    ]);
+    assert!(words.contains("its own are on far-away"), "{words}");
+}
+
 #[test]
 fn per_unit() {
     let p = Project::utc();

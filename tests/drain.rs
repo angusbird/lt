@@ -2030,6 +2030,130 @@ fn a_run_cancelled_while_merely_held_is_not_taken_out_as_it_waited() {
     assert_eq!(v["taken_out"].as_array().map_or(0, Vec::len), 0, "{v}");
 }
 
+/// A held run whose estimate would rest on one other call alone starts with none, as its plan
+/// gives none: its `running` keeps no `estimated`.
+#[test]
+fn a_start_keeps_no_estimate_resting_on_one_other_call() {
+    let p = project(NIGHT);
+    p.made_up(MadeUp {
+        kind: Some("trial"),
+        ..MadeUp::call("tool run alpha", 0.05)
+    });
+    let tool = p.write("tool", "#!/bin/sh\nexit 0\n");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    p.ok(&[
+        "queue", "hold", "--for", "b", "--asker", "ana", "fresh", "--", "./tool", "run", "delta",
+    ]);
+    let v = json_at(&p, common::NOW, &["queue", "held"], &[]);
+    assert!(v["plans"][0]["rows"][0]["minutes"].is_null(), "{v}");
+    assert_eq!(v["plans"][0]["rows"][0]["refused"]["calls"], 1, "{v}");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let started = events(&p, 1)
+        .into_iter()
+        .find(|e| e["event"] == "running")
+        .expect("#1 started");
+    assert!(
+        started
+            .get("estimated")
+            .is_none_or(serde_json::Value::is_null),
+        "{started}"
+    );
+}
+
+/// A held run whose class runs it at the background's priority is planned as its start
+/// estimates it: from the background runs of its kind, once its class is found, so the plan, the
+/// start and `mine` give one figure.
+#[test]
+fn a_held_run_of_a_background_class_is_planned_as_it_starts() {
+    let p = project(&format!(
+        "{NIGHT}[queue.classes.bg]\nkinds = [\"ci\"]\nbackground = true\n"
+    ));
+    for _ in 0..3 {
+        p.made_up(MadeUp::kind("ci", 1.0));
+        p.made_up(MadeUp {
+            machine: "test-machine (background)",
+            ..MadeUp::kind("ci", 7.0)
+        });
+    }
+    p.ok(&[
+        "queue", "hold", "--for", "b", "--asker", "ana", "ci", "--", "true",
+    ]);
+    let v = json_at(&p, common::NOW, &["queue", "held"], &[]);
+    let planned = v["plans"][0]["rows"][0]["minutes"]
+        .as_f64()
+        .expect("a figure");
+    assert_eq!(planned, 7.0, "{v}");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let started = events(&p, 1)
+        .into_iter()
+        .find(|e| e["event"] == "running")
+        .expect("#1 started");
+    assert_eq!(started["estimated"].as_f64(), Some(planned), "{started}");
+}
+
+/// A held run with a kind that has no run of its own is estimated in the plan as its start
+/// estimates it, by its kind and its call: the plan's figure, the one its start keeps and the
+/// one `mine` compares it with are one (here borrowed from its call's family).
+#[test]
+fn the_plan_the_start_and_mine_give_one_estimate() {
+    let p = project(NIGHT);
+    for (call, m) in [
+        ("tool run alpha", 1.0),
+        ("tool run beta", 2.0),
+        ("tool run gamma", 3.0),
+    ] {
+        for _ in 0..3 {
+            p.made_up(MadeUp::call(call, m));
+        }
+    }
+    // The call itself (`./tool run delta`, whose call is `tool run delta`), not `sh -c LINE`.
+    let tool = p.write("tool", "#!/bin/sh\nexit 0\n");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    p.ok(&[
+        "queue", "hold", "--for", "b", "--asker", "ana", "fresh", "--", "./tool", "run", "delta",
+    ]);
+    let v = json_at(&p, common::NOW, &["queue", "held"], &[]);
+    let planned = v["plans"][0]["rows"][0]["minutes"]
+        .as_f64()
+        .expect("a figure");
+    assert_eq!(
+        v["plans"][0]["rows"][0]["borrowing"]["from"], "family",
+        "{v}"
+    );
+    // lt 1.1.0's plan gave `borrowed` as the family's words: it still does.
+    assert_eq!(v["plans"][0]["rows"][0]["borrowed"], "tool run", "{v}");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let started = events(&p, 1)
+        .into_iter()
+        .find(|e| e["event"] == "running")
+        .expect("#1 started");
+    assert_eq!(started["estimated"].as_f64(), Some(planned), "{started}");
+    let v = json_at(&p, MORNING, &["queue", "mine", "--asker", "ana"], &[]);
+    assert_eq!(v["runs"][0]["estimated"].as_f64(), Some(planned), "{v}");
+    // Kept with the start, and marked wherever the figure is shown after.
+    assert_eq!(started["borrowing"]["from"], "family", "{started}");
+    assert_eq!(v["runs"][0]["borrowing"]["from"], "family", "{v}");
+    let said = at(&p, MORNING, &["queue", "mine", "--asker", "ana"]).stdout;
+    assert!(
+        said.contains("against about") && said.contains("(borrowed)"),
+        "{said}"
+    );
+    let said = at(&p, MORNING, &["queue", "summary"]).stdout;
+    assert!(
+        said.contains("against about") && said.contains("(borrowed)"),
+        "{said}"
+    );
+}
+
 /// A drain that reaches `until` with runs left writes each its `left` (`why: "until"`) once,
 /// as a drain called between openings does.
 #[test]

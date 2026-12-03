@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::Entry;
 use crate::clock::{Clock, duration};
 use crate::queue::window::{Opening, Window};
-use crate::timer::Estimate;
+use crate::timer::{Borrowed, Estimate};
 
 /// One run's line of the plan.
 #[derive(Clone, Debug, Serialize)]
@@ -29,9 +29,17 @@ pub struct Row {
     pub high: Option<f64>,
     pub runs: Option<u32>,
     pub basis: Option<String>,
-    /// The family an estimate is borrowed from (`""`: every run), where it is not the kind's own.
+    /// The words its estimate is borrowed from (a call's, or a family's), where it is: the key
+    /// and the form lt 1.1.0 gave, kept so.
+    #[serde(rename = "borrowed", skip_serializing_if = "Option::is_none")]
+    pub borrowed_words: Option<String>,
+    /// What its estimate is borrowed from, where it is not from runs of its own kind (or call):
+    /// `borrowing`, as `lt estimate --json` and a ticket give it.
+    #[serde(rename = "borrowing", skip_serializing_if = "Option::is_none")]
+    pub borrowed: Option<Borrowed>,
+    /// An estimate not taken, and why: it would rest on one other call alone.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub borrowed: Option<String>,
+    pub refused: Option<Borrowed>,
     /// The class its start would wait in, where the queue has classes (`default` where none
     /// matches), and the rule that gives it, or why it would not wait at all.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,9 +89,20 @@ pub fn plan(
     let (mut free, mut free_slow) = (vec![from; lanes], vec![from; lanes]);
     let mut rows = vec![];
     let mut warnings = vec![];
-    let (mut none, mut borrowed) = (vec![], vec![]);
+    let (mut none, mut borrowed, mut thin) = (vec![], vec![], vec![]);
     for e in mine {
-        let est = estimate(&e.run);
+        // An estimate resting on one other call alone is not planned by: a run of hours may
+        // share its first word with a call of seconds.
+        let (est, refused) = match estimate(&e.run) {
+            Some(x)
+                if x.borrowed
+                    .as_ref()
+                    .is_some_and(Borrowed::too_thin_to_plan_by) =>
+            {
+                (None, x.borrowed)
+            }
+            other => (other, None),
+        };
         let (m, hi) = est.as_ref().map_or((0.0, 0.0), |e| (e.minutes, e.high));
         // The lane free first takes the next run, at the usual estimate and at the slow end.
         let lane = |f: &[f64]| {
@@ -96,6 +115,7 @@ pub fn plan(
         free[i] = start + m * 60.0;
         free_slow[j] += hi * 60.0;
         match &est {
+            None if refused.is_some() => thin.push(e.tag()),
             None => none.push(e.tag()),
             Some(x) if x.borrowed.is_some() => borrowed.push(e.tag()),
             Some(_) => {}
@@ -117,8 +137,13 @@ pub fn plan(
             low: est.as_ref().map(|e| e.low),
             high: est.as_ref().map(|e| e.high),
             runs: est.as_ref().map(|e| e.runs),
-            basis: est.as_ref().map(|e| e.basis.clone()),
+            basis: est.as_ref().map(crate::timer::basis_words),
+            borrowed_words: est
+                .as_ref()
+                .and_then(|e| e.borrowed.as_ref())
+                .map(|b| b.words.clone()),
             borrowed: est.and_then(|e| e.borrowed),
+            refused,
             class: None,
             class_why: None,
             start,
@@ -143,20 +168,7 @@ pub fn plan(
             ));
         }
     }
-    if !none.is_empty() {
-        warnings.push(format!(
-            "{} {} no estimate (no run of its kind or of a call like it): the times are a floor",
-            none.join(", "),
-            if none.len() == 1 { "has" } else { "have" }
-        ));
-    }
-    if !borrowed.is_empty() {
-        warnings.push(format!(
-            "{} {} an estimate from a wider family, not its kind's own: the times rest on it",
-            borrowed.join(", "),
-            if borrowed.len() == 1 { "has" } else { "have" }
-        ));
-    }
+    warnings.extend(estimate_warnings(&none, &thin, &borrowed));
     Plan {
         window: window.name.clone(),
         open: opening.open,
@@ -170,20 +182,59 @@ pub fn plan(
     }
 }
 
+/// The plan's warnings on its runs' estimates: those with none, those whose only like runs are
+/// one other call, and those borrowed.
+fn estimate_warnings(none: &[String], thin: &[String], borrowed: &[String]) -> Vec<String> {
+    let mut warnings = vec![];
+    if !none.is_empty() {
+        warnings.push(format!(
+            "{} {} no estimate (no run of its kind or of a call like it): the times are a floor",
+            none.join(", "),
+            if none.len() == 1 { "has" } else { "have" }
+        ));
+    }
+    if !thin.is_empty() {
+        warnings.push(format!(
+            "{} {} no estimate: the only runs like {} are of one other call, too little to plan by; the times are a floor",
+            thin.join(", "),
+            if thin.len() == 1 { "has" } else { "have" },
+            if thin.len() == 1 { "it" } else { "each" }
+        ));
+    }
+    if !borrowed.is_empty() {
+        warnings.push(format!(
+            "{} {} a borrowed estimate (not from runs of {} own kind): the times rest on it, and a new kind of run can take far longer than those it borrows from",
+            borrowed.join(", "),
+            if borrowed.len() == 1 { "has" } else { "have" },
+            if borrowed.len() == 1 { "its" } else { "their" }
+        ));
+    }
+    warnings
+}
+
 /// A row's estimate as a person reads it: `about 42 min (35 to 49 min, from 12 runs of `ci`)`,
 /// a borrowed one said to be so, or that there is none.
 pub fn estimate_words(r: &Row) -> String {
     let (Some(m), Some(lo), Some(hi), Some(n)) = (r.minutes, r.low, r.high, r.runs) else {
-        return "no estimate".into();
+        return match &r.refused {
+            Some(b) => format!(
+                "no estimate: the only runs like it are of one other call, `{}` ({} run{})",
+                b.call.as_deref().unwrap_or(&b.words),
+                b.runs,
+                if b.runs == 1 { "" } else { "s" }
+            ),
+            None => "no estimate".into(),
+        };
     };
     let basis = r.basis.as_deref().unwrap_or("");
-    let own = match &r.borrowed {
-        Some(f) if f.is_empty() => ", from every run, not this kind's own".to_string(),
-        Some(f) => format!(", from the wider family `{f}`, not this kind's own"),
-        None => String::new(),
-    };
+    let (borrowed, whose) = r
+        .borrowed
+        .as_ref()
+        .map_or((String::new(), String::new()), |b| {
+            ("borrowed: ".to_string(), format!(", {}", b.not_whose()))
+        });
     format!(
-        "about {} ({}, from {n} {basis}{own})",
+        "about {} ({}, {borrowed}from {n} {basis}{whose})",
         duration(m, false),
         crate::clock::span(lo, hi)
     )

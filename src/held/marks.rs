@@ -310,6 +310,8 @@ fn words(c: &Config, text: &str) -> String {
 struct Attempt {
     started: Option<f64>,
     estimated: Option<f64>,
+    /// What its estimate was borrowed from, where it was (`borrowing` on its `running`).
+    borrowing: Option<Value>,
     ended: Option<f64>,
     minutes: Option<f64>,
     exit: Option<Value>,
@@ -327,6 +329,7 @@ fn attempt_of(events: &[super::Event], k: Option<u64>) -> Attempt {
             "running" => {
                 a.started = Some(ev.t);
                 a.estimated = num("estimated");
+                a.borrowing = ev.more.get("borrowing").filter(|b| !b.is_null()).cloned();
             }
             "ended" => {
                 a.ended = Some(ev.t);
@@ -352,9 +355,14 @@ fn took(a: &Attempt) -> Option<String> {
     let m = a.minutes?;
     Some(match a.estimated {
         Some(e) => format!(
-            "took {} against about {}",
+            "took {} against about {}{}",
             crate::clock::duration(m, false),
-            crate::clock::duration(e, false)
+            crate::clock::duration(e, false),
+            if a.borrowing.is_some() {
+                " (borrowed)"
+            } else {
+                ""
+            }
         ),
         None => format!(
             "took {} (no estimate kept)",
@@ -479,6 +487,7 @@ fn mine_json(c: &Config, row: &Mine) -> Value {
         "ended": lines.ended,
         "minutes": lines.minutes,
         "estimated": lines.estimated,
+        "borrowing": lines.borrowing,
         "exit": lines.exit,
         "lost": lines.lost,
         "by": by_of(entry, lines).map(|who| words(c, &who)),
@@ -692,6 +701,7 @@ fn started_in(c: &Config, e: &Entry, opening: &crate::queue::window::Opening) ->
             ("ended", json!(lines.ended)),
             ("minutes", json!(lines.minutes)),
             ("estimated", json!(lines.estimated)),
+            ("borrowing", json!(lines.borrowing)),
             ("exit", json!(lines.exit)),
             ("state", json!(state)),
             (
@@ -901,9 +911,14 @@ fn summary_lines(
         if let Some(m) = r["minutes"].as_f64() {
             parts.push(match r["estimated"].as_f64() {
                 Some(e) => format!(
-                    "took {} against about {}",
+                    "took {} against about {}{}",
                     crate::clock::duration(m, false),
-                    crate::clock::duration(e, false)
+                    crate::clock::duration(e, false),
+                    if r["borrowing"].is_null() {
+                        ""
+                    } else {
+                        " (borrowed)"
+                    }
                 ),
                 None => format!(
                     "took {} (no estimate kept)",

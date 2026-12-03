@@ -64,6 +64,28 @@ nothing, which is said. `lt run` prints and records the tree's estimate, so a sh
 loads the model. `lt estimate --explain` says which rung answered and why, which runs were
 the neighbours, and the range.
 
+**A borrowed estimate** is one that does not rest on runs of what was asked, and says so
+wherever it is shown. A kind with no run of its own is answered by its call: by that very call's
+runs under other kinds (`from: call`), or, where the call has none, by the family of calls that
+share its first words (`from: family`). A call asked about alone is borrowed where a family
+answers it. A new kind of run can take far longer than those it borrows from: a kind given an
+hour from its call's family may take four. `lt estimate` and `lt run` begin the bracket with
+`borrowed:` and say whose own it is not (`(borrowed: from 40 similar calls (`cargo`), none of
+`nightly`'s own)`); `--json` gives `borrowing`, null where the estimate is its own, else
+`from`, `words`, `runs`, `calls` (how many calls those runs are of) and, where they are all of
+one, `call`; `--explain` names the newest five runs it rests on (`rests_on` in `--json`), with
+their calls, kinds, ends and lengths. The runs it rests on, counts and names are those of the
+one history that answered (this machine's, usual or background, or the other machine whose
+runs were scaled), never another's. A held run's ticket and a window's plan give the same
+`borrowing`; the plan also keeps lt 1.1.0's `borrowed`, the words alone. `lt queue` adds `(borrowed from ...)` to a waiter's or a run's expected end. A
+placeholder filled from one is filled as any other, the text being yours, and said once on
+standard error. Neither the neighbours nor a cluster borrow: each answers from the asked run's
+own family alone. Another machine's runs of the same kind or call, scaled, are not borrowed
+either: the basis says whose they are. They answer only where this machine has no run of the
+kind or of its call: a kind whose own runs are on another machine, and whose call has runs here
+under other kinds, is answered from here, borrowed, and says so (`none of `fresh`'s own here:
+its own are on build-box`).
+
 **The range** (`{{estimate K | range}}`, `low` and `high` in `--json`) is where the middle
 80% of such runs fell: the 10th and 90th percentiles (`[timer.model] range`). A tenth of runs
 should take longer than its top.

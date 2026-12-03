@@ -200,6 +200,81 @@ mod held {
         assert!(v["plans"][0]["rows"][0]["class_why"].is_string(), "{v}");
     }
 
+    /// A held run whose estimate would rest on one other call alone (its call's family holds
+    /// runs of a single call that is not its own) has none in the plan: said why, and its times
+    /// are a floor (the shape of a wrapper script's one quick run lending its seconds to a long
+    /// step). One answered by its very call under other kinds is taken, and marked borrowed.
+    #[test]
+    fn the_plan_takes_no_estimate_resting_on_one_other_call() {
+        let p = project(NIGHT);
+        p.made_up(MadeUp {
+            kind: Some("trial"),
+            ..MadeUp::call("step.sh --raw -- echo hi", 0.05)
+        });
+        for _ in 0..4 {
+            p.made_up(MadeUp {
+                kind: Some("older"),
+                ..MadeUp::call("wrap.sh go", 20.0)
+            });
+        }
+        p.ok(&[
+            "queue",
+            "hold",
+            "--for",
+            "a",
+            "long-step",
+            "--",
+            "step.sh",
+            "--kind",
+            "inner",
+            "--",
+            "sleep",
+            "9",
+        ]);
+        p.ok(&[
+            "queue", "hold", "--for", "b", "newer", "--", "wrap.sh", "go",
+        ]);
+        let o = p.ok(&["queue", "held"]);
+        assert!(
+            o.contains("#1 long-step for \"a\": no estimate: the only runs like it are of one other call, `step.sh --raw -- echo hi` (1 run);"),
+            "{o}"
+        );
+        assert!(
+            o.contains("#2 newer for \"b\": about 20 min (")
+                && o.contains("borrowed: from 4 runs of the call `wrap.sh go` under other kinds")
+                && o.contains("none of `newer`'s own"),
+            "{o}"
+        );
+        // A stamp says the same of it, and of the run after it.
+        let st = p.run(&["stamp", "-"], Some("{{queue end #1}}"));
+        assert_ne!(st.code, 0, "{}", st.stdout);
+        assert!(
+            st.stderr.contains("#1 has no estimate (the only runs like it are of one other call, `step.sh --raw -- echo hi`, 1 run)"),
+            "{}",
+            st.stderr
+        );
+        let st = p.run(&["stamp", "-"], Some("{{queue start #2}}"));
+        assert_ne!(st.code, 0, "{}", st.stdout);
+        assert!(
+            st.stderr.contains("#1 before #2 in its window has no estimate (the only runs like it are of one other call, `step.sh --raw -- echo hi`, 1 run)"),
+            "{}",
+            st.stderr
+        );
+        assert!(
+            o.contains("warning: #1 has no estimate: the only runs like it are of one other call"),
+            "{o}"
+        );
+        assert!(o.contains("warning: #2 has a borrowed estimate"), "{o}");
+        let v: serde_json::Value =
+            serde_json::from_str(p.ok(&["queue", "held", "--json"]).trim()).unwrap();
+        let rows = &v["plans"][0]["rows"];
+        assert!(rows[0]["minutes"].is_null(), "{v}");
+        assert_eq!(rows[0]["refused"]["calls"], 1, "{v}");
+        assert_eq!(rows[1]["borrowing"]["from"], "call", "{v}");
+        // `borrowed` stays a string, as lt 1.1.0 gave it: the words it is borrowed from.
+        assert_eq!(rows[1]["borrowed"], "wrap.sh go", "{v}");
+    }
+
     #[test]
     fn two_at_once_go_side_by_side() {
         let p = project(&format!("{NIGHT}at_once = 2\n"));

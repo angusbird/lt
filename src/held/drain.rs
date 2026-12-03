@@ -674,7 +674,7 @@ fn last_word(
     began: Rc<Cell<bool>>,
 ) -> crate::timer::LastWord {
     let (clock, at, who) = (clock.clone(), state.to_path_buf(), by_words(by));
-    Box::new(move |estimated: Option<f64>| {
+    Box::new(move |estimated: Option<&crate::timer::Estimate>| {
         let failed = |err: Error| {
             Some(Leave {
                 why: FAILED,
@@ -711,9 +711,13 @@ fn last_word(
         }
         let mut more = Map::new();
         more.insert("pid".into(), json!(std::process::id()));
-        // The estimate it starts with, kept with the start: what `mine` and `summary` read.
+        // The estimate it starts with, kept with the start: what `mine` and `summary` read, and
+        // what it is borrowed from, where it is.
         if let Some(e) = estimated {
-            more.insert("estimated".into(), json!(e));
+            more.insert("estimated".into(), json!(e.minutes));
+            if let Some(b) = &e.borrowed {
+                more.insert("borrowing".into(), json!(b));
+            }
         }
         let more = with_attempt(more, attempt);
         if let Err(err) = super::event_with(&at, n, "running", clock.epoch(), Some(&who), more) {

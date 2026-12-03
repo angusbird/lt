@@ -68,12 +68,75 @@ fn plan_of(c: &Config, w: &Window, clock: &Clock, held: &[Entry]) -> Result<Plan
         .collect();
     let mut t = Timer::new(c.clone())?;
     let mut p = plan(w, opening, now, &shown, clock, |r| {
-        // A run with no kind is estimated from its command, as `lt run -- CMD` is.
-        let command = r.kind.is_none().then_some(r.argv.as_slice());
-        t.estimate_best(r.kind.as_deref(), r.units, command, false)
+        start_estimate(c, clock, &mut t, r)
     });
     placed(c, clock, &mut t, &mut p, &shown);
     Ok(p)
+}
+
+/// A held run's estimate as its start will make it (`Timer::plan`), so the plan, the start and
+/// what `mine` compares with are one figure: by its kind and its command, and again from the
+/// background's runs where the class it would wait in runs it at the background's priority.
+fn start_estimate(
+    c: &Config,
+    clock: &Clock,
+    timer: &mut Timer,
+    run: &Held,
+) -> Option<crate::timer::Estimate> {
+    let first = timer.estimate(run.kind.as_deref(), run.units, Some(run.argv.as_slice()));
+    let background = matches!(
+        class_of(c, clock, timer, run, first.as_ref().map(|e| e.minutes)),
+        Some(crate::queue::Prep::Queued(p)) if p.conf.classes.get(&p.class).is_some_and(|k| k.background)
+    );
+    if !background {
+        return first;
+    }
+    timer.background = true;
+    let again = timer.estimate(run.kind.as_deref(), run.units, Some(run.argv.as_slice()));
+    timer.background = false;
+    again
+}
+
+/// The class a held run's start would wait in, found as a drain's start finds it (`lt run
+/// --queue --held-run N`, by the one ask both make; its group settled by that ask, never the
+/// reader's), judged by `expected`, the estimate it queues with; None where the queue has no
+/// classes.
+fn class_of(
+    c: &Config,
+    clock: &Clock,
+    timer: &mut Timer,
+    run: &Held,
+    expected: Option<f64>,
+) -> Option<crate::queue::Prep> {
+    let queues = &c.queue;
+    if queues.default.classes.is_empty() && queues.named.values().all(|n| n.classes.is_empty()) {
+        return None;
+    }
+    let (call, _) = timer.signature(&run.argv);
+    let label = run.kind.clone().unwrap_or_else(|| call.clone());
+    let ask = super::drain::start_ask(
+        run,
+        crate::queue::Ask {
+            sel: Some(crate::queue::Sel::Match),
+            ..crate::queue::Ask::default()
+        },
+        queues,
+    );
+    let req = crate::queue::Request {
+        ask,
+        kind: run.kind.as_deref(),
+        label: &label,
+        call: &call,
+        expected,
+        gate_only: true,
+        fit: Err(String::new()),
+    };
+    let group = req
+        .ask
+        .group
+        .clone()
+        .map(|g| (g, crate::queue::GroupFrom::Asked));
+    Some(crate::queue::prepare_in(queues, clock, &req, group))
 }
 
 /// Each row's class, where the queue has classes: the one its start would wait in, found as a
@@ -92,37 +155,14 @@ fn placed(c: &Config, clock: &Clock, timer: &mut Timer, made: &mut Plan, held: &
             continue;
         };
         let run = &entry.run;
-        let (call, _) = timer.signature(&run.argv);
-        let label = run.kind.clone().unwrap_or_else(|| call.clone());
-        // As a drain's start asks (`lt run --queue --held-run N`), by the one ask both make.
-        let ask = super::drain::start_ask(
-            run,
-            crate::queue::Ask {
-                sel: Some(crate::queue::Sel::Match),
-                ..crate::queue::Ask::default()
-            },
-            queues,
-        );
         // The estimate its start will queue with (`Timer::plan`), which a class's `when` reads.
         let expected = timer
             .estimate(run.kind.as_deref(), run.units, Some(run.argv.as_slice()))
             .map(|e| e.minutes);
-        let req = crate::queue::Request {
-            ask,
-            kind: run.kind.as_deref(),
-            label: &label,
-            call: &call,
-            expected,
-            gate_only: true,
-            fit: Err(String::new()),
+        let Some(prep) = class_of(c, clock, timer, run, expected) else {
+            continue;
         };
-        // Its group is settled by that ask, none included: the reader's is never asked.
-        let group = req
-            .ask
-            .group
-            .clone()
-            .map(|g| (g, crate::queue::GroupFrom::Asked));
-        match crate::queue::prepare_in(queues, clock, &req, group) {
+        match prep {
             crate::queue::Prep::Queued(prep) => {
                 // `default` by no class matching, where other classes are set and none of
                 // them is itself named `default` (whose limits it would then take).
@@ -1427,7 +1467,7 @@ pub fn moment(conf: &Config, id: &str, end: bool) -> Result<f64> {
             "#{} before {} in its window has no estimate ({}), so when {} would start cannot be said",
             before.id,
             held.tag(),
-            no_run_of(before.kind.as_deref()),
+            why_none(before),
             held.tag()
         );
     }
@@ -1442,20 +1482,33 @@ pub fn moment(conf: &Config, id: &str, end: bool) -> Result<f64> {
     }
     if end && row.minutes.is_none() {
         bail!(
-            "{} has no estimate ({} or of a call like it), so when it would end cannot be said",
+            "{} has no estimate ({}), so when it would end cannot be said",
             held.tag(),
-            no_run_of(row.kind.as_deref())
+            why_none(row)
         );
     }
     Ok(if end { row.end } else { row.start })
 }
 
-/// Why a held run has no estimate, in words: no run of its kind, or of its command.
-fn no_run_of(kind: Option<&str>) -> String {
-    kind.map_or_else(
-        || "no run of its command".to_string(),
-        |k| format!("no run of {k:?}"),
-    )
+/// Why a row of the plan has no estimate, in words, as the plan says it: the only runs like it
+/// are of one other call (too little to plan by), or there is no run of its kind or of a call
+/// like it.
+fn why_none(r: &super::plan::Row) -> String {
+    match &r.refused {
+        Some(b) => format!(
+            "the only runs like it are of one other call, `{}`, {} run{}",
+            b.call.as_deref().unwrap_or(&b.words),
+            b.runs,
+            if b.runs == 1 { "" } else { "s" }
+        ),
+        None => format!(
+            "{} or of a call like it",
+            r.kind.as_deref().map_or_else(
+                || "no run of its command".to_string(),
+                |k| format!("no run of {k:?}")
+            )
+        ),
+    }
 }
 
 /// What `show` says of a run its class's `defer` held: by which class and from what, and the

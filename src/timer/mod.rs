@@ -69,7 +69,7 @@ pub use commands::{
     cmd_add, cmd_backtest, cmd_estimate, cmd_log_compact, cmd_log_status, cmd_rebuild, cmd_run,
     cmd_stats, kind_ok,
 };
-pub use estimate::{Plan, Speech};
+pub use estimate::{Plan, Speech, basis_words};
 pub(crate) use run::loadavg;
 use run::machine_spec;
 #[cfg(feature = "held")]
@@ -233,10 +233,76 @@ pub struct Estimate {
     pub now: f64,
     #[serde(skip)]
     pub ends: f64,
-    /// Where the answer is not from runs of the call or kind asked about but from a family
-    /// above it: that family's words (empty: every run), so it is never shown as its own.
+    /// Where the answer is not from runs of what was asked (a kind's own runs, or a call's
+    /// alone), what it is from, so it is never shown as its own. Null where it is its own.
+    /// `borrowing` in `--json`, the one key it has there, on a ticket and in a window's plan.
+    #[serde(rename = "borrowing")]
+    pub borrowed: Option<Borrowed>,
+}
+
+/// What a borrowed estimate rests on. A kind asked about with no runs of its own is answered by
+/// its call: by the call's own runs under other kinds (`call`), or by a family the call is in,
+/// its first words (`family`); a call asked about alone is borrowed where a family answers it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Borrowed {
+    /// `call` or `family`.
+    pub from: String,
+    /// The call's words, or the family's.
+    pub words: String,
+    /// How many runs it rests on.
+    pub runs: u32,
+    /// How many calls those runs are of (1 for `call`).
+    pub calls: u32,
+    /// The one call, where they are all of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    /// The kind asked about, where one was: whose own runs it is not.
     #[serde(skip)]
-    pub borrowed: Option<String>,
+    pub asked: Option<String>,
+    /// The history (a machine's usual or background runs) whose tree answered: the runs it
+    /// rests on are that history's alone.
+    #[serde(skip)]
+    pub history: String,
+    /// Another history that holds runs of the kind asked about, where one does: its own are
+    /// there, not here.
+    #[serde(skip)]
+    pub own_on: Option<String>,
+}
+
+/// One run a borrowed estimate rests on, as `--explain` names it.
+#[derive(Clone, Debug, Serialize)]
+pub struct RestsOn {
+    pub call: String,
+    pub kind: Option<String>,
+    pub t1: f64,
+    pub minutes: f64,
+}
+
+impl Borrowed {
+    /// Whose own runs it is not, as a line says it: `none of `K`'s own` or `none of this
+    /// call's own`.
+    pub fn not_whose(&self) -> String {
+        match (&self.asked, &self.own_on) {
+            (Some(k), Some(on)) => format!("none of `{k}`'s own here: its own are on {on}"),
+            (Some(k), None) => format!("none of `{k}`'s own"),
+            (None, _) => "none of this call's own".to_string(),
+        }
+    }
+
+    /// Too little to plan by: a family whose runs are all of one call, which is not this run's.
+    /// The very call under other kinds is the best there is short of the kind's own, and is
+    /// taken; a family of one call is another command that shares a first word.
+    pub fn too_thin_to_plan_by(&self) -> bool {
+        self.from == "family" && self.calls == 1
+    }
+
+    /// What `lt queue` and the stamps say it is borrowed from.
+    pub fn from_words(&self) -> String {
+        match self.from.as_str() {
+            "call" => format!("the call `{}` under other kinds", self.words),
+            _ => format!("the family `{}`", self.words),
+        }
+    }
 }
 
 /// Why a run left without its command running (a `left` line's `why`), and its exit.
@@ -260,7 +326,7 @@ impl Leave {
 
 /// A held run's starter's last word before its command starts, given the estimate it starts
 /// with (minutes; None where there is none): why it must not, or nothing.
-pub type LastWord = Box<dyn FnMut(Option<f64>) -> Option<Leave>>;
+pub type LastWord = Box<dyn FnMut(Option<&Estimate>) -> Option<Leave>>;
 
 /// A held run's starter's word on why its ticket was taken out of the queue, where its run says.
 pub type TakenOut = Box<dyn FnMut() -> Option<&'static str>>;

@@ -135,6 +135,7 @@ proptest! {
                         load_share: None,
                         run: None,
                         root: None,
+                        borrowed: None,
                     });
                 }
                 Op::End(i) => {
@@ -219,5 +220,6 @@ fn ticket() -> Ticket {
         load_share: None,
         run: None,
         root: None,
+        borrowed: None,
     }
 }

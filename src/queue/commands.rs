@@ -96,6 +96,10 @@ fn status_one(conf: &QueueConf, clock: &Clock, json: bool, held: Option<&str>) -
             (None, Some(m)) => format!(", about {} once started", duration(m, false)),
             _ => String::new(),
         };
+        let end = match (&t.borrowed, end.is_empty()) {
+            (Some(b), false) => format!("{end} (borrowed from {})", b.from_words()),
+            _ => end,
+        };
         let group = t
             .group
             .as_ref()

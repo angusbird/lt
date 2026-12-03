@@ -37,6 +37,7 @@ fn t(id: &str, class: &str, running: bool) -> Ticket {
         load_share: None,
         run: None,
         root: None,
+        borrowed: None,
     }
 }
 

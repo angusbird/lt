@@ -597,3 +597,33 @@ fn a_tests_lt_writes_only_inside_its_root() {
         assert_eq!(o.code, 0, "{}", o.stderr);
     }
 }
+
+/// A placeholder whose estimate is borrowed is filled as any other (the text is the writer's), and
+/// said once on standard error, naming it and what it rests on.
+#[test]
+fn a_borrowed_estimate_is_filled_and_said_on_standard_error() {
+    let p = Project::utc();
+    for (call, m) in [
+        ("tool run alpha", 1.0),
+        ("tool run beta", 2.0),
+        ("tool run gamma", 3.0),
+    ] {
+        for _ in 0..3 {
+            p.made_up(MadeUp::call(call, m));
+        }
+    }
+    let o = p.run(
+        &["stamp", "-"],
+        Some("about {{estimate tool run delta}}, and {{estimate tool run alpha}}\n"),
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(!o.stdout.contains("borrowed"), "{}", o.stdout);
+    assert_eq!(o.stderr.matches("is borrowed").count(), 1, "{}", o.stderr);
+    assert!(
+        o.stderr.contains(
+            "{{estimate tool run delta}} is borrowed: from 9 runs of the family `tool run`"
+        ),
+        "{}",
+        o.stderr
+    );
+}

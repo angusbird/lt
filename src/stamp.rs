@@ -58,6 +58,9 @@ pub struct Stamper {
     pub pass_unknown: bool,
     /// How many such were passed through, all told (`lt stamp --known` says so per file).
     passed: usize,
+    /// The placeholders already said on standard error to be filled from a borrowed estimate:
+    /// each said once.
+    said_borrowed: std::collections::BTreeSet<String>,
 }
 
 /// How a command's arguments are filled.
@@ -112,6 +115,7 @@ impl Stamper {
                     why_no_timer: None,
                     pass_unknown: false,
                     passed: 0,
+                    said_borrowed: std::collections::BTreeSet::new(),
                 })
             }
             Err(e) => Ok(Stamper {
@@ -120,6 +124,7 @@ impl Stamper {
                 why_no_timer: Some(e.0),
                 pass_unknown: false,
                 passed: 0,
+                said_borrowed: std::collections::BTreeSet::new(),
             }),
         }
     }
@@ -131,6 +136,7 @@ impl Stamper {
             why_no_timer: None,
             pass_unknown: false,
             passed: 0,
+            said_borrowed: std::collections::BTreeSet::new(),
         }
     }
 
@@ -257,6 +263,23 @@ impl Stamper {
         }
     }
 
+    /// A placeholder filled from a borrowed estimate, said once on standard error: the text
+    /// is the writer's, and stays as filled.
+    fn say_borrowed(&mut self, inner: &str, e: &crate::timer::Estimate) {
+        if let Some(b) = &e.borrowed
+            && self.said_borrowed.insert(inner.trim().to_string())
+        {
+            eprintln!(
+                "lt stamp: {{{{{}}}}} is borrowed: from {} run{} of {}, {}",
+                inner.trim(),
+                b.runs,
+                if b.runs == 1 { "" } else { "s" },
+                b.from_words(),
+                b.not_whose()
+            );
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one arm a placeholder of the language, read as its table"
@@ -359,6 +382,7 @@ impl Stamper {
                     duration_form(word, form, true)?
                 };
                 let e = self.timer(word)?.estimate_ref(&k)?;
+                self.say_borrowed(inner, &e);
                 if range {
                     return Ok(crate::clock::span(e.low, e.high.max(e.low)));
                 }
@@ -368,6 +392,7 @@ impl Stamper {
                 let k = needs(arg)?;
                 let f = moment_form(form)?;
                 let e = self.timer(word)?.estimate_ref(&k)?;
+                self.say_borrowed(inner, &e);
                 Ok(self.clock.show(e.ends, f))
             }
             "due" => {
@@ -420,6 +445,7 @@ impl Stamper {
                     return Ok(self.clock.show(at, f));
                 }
                 let e = self.timer(word)?.estimate_ref(k)?;
+                self.say_borrowed(inner, &e);
                 Ok(self.clock.show(at + e.minutes * 60.0, f))
             }
             "commit" => {
@@ -686,6 +712,7 @@ mod tests {
             why_no_timer: Some("none here".into()),
             pass_unknown: false,
             passed: 0,
+            said_borrowed: std::collections::BTreeSet::new(),
         }
     }
 
@@ -814,6 +841,7 @@ mod props {
             why_no_timer: Some("none here".into()),
             pass_unknown: false,
             passed: 0,
+            said_borrowed: std::collections::BTreeSet::new(),
         }
     }
 

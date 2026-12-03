@@ -485,6 +485,7 @@ fn hold(p: &Project, class: &str) -> Child {
         load_share: None,
         run: None,
         root: None,
+        borrowed: None,
     };
     std::fs::write(
         dir.join(format!("{}.json", t.id)),
