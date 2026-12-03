@@ -94,11 +94,13 @@ pub fn process_is(pid: i64, start: Option<u64>) -> bool {
         && start.is_none_or(|s| u32::try_from(pid).ok().and_then(process_started) == Some(s))
 }
 
-/// Whether any process of the group `pgid` is left, the group being the one whose leader
-/// started at `leader_start`. A group's id is its leader's pid, which the system gives no other
-/// process while the group has a member: so where the leader is gone and some member is
-/// left, the group is still the one it was; where a process `pgid` lives and started at
-/// another time, the id was taken again, by a new group. Never lt's own group.
+/// Whether any process of the group `pgid` is left running, the group being the one whose
+/// leader started at `leader_start`. A group's id is its leader's pid, which the system gives no
+/// other process while the group has a member: so where the leader is gone and some member
+/// still runs, the group is still the one it was; where a process `pgid` lives and started at
+/// another time, the id was taken again, by a new group. A process that has exited and waits to
+/// be reaped (a zombie) is not running, though `kill(-g, 0)` still answers for its group. Never
+/// lt's own group.
 pub fn group_lives(pgid: i64, leader_start: Option<u64>) -> bool {
     let Ok(g) = libc::pid_t::try_from(pgid) else {
         return false;
@@ -110,9 +112,63 @@ pub fn group_lives(pgid: i64, leader_start: Option<u64>) -> bool {
     // SAFETY: kill with signal 0 sends nothing; it only asks whether any of the group is there.
     let any = unsafe { libc::kill(-g, 0) } == 0
         || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-    any && (!pid_alive(pgid)
-        || leader_start
-            .is_none_or(|s| u32::try_from(pgid).ok().and_then(process_started) == Some(s)))
+    if !any {
+        return false;
+    }
+    if pid_alive(pgid) {
+        return leader_start
+            .is_none_or(|s| u32::try_from(pgid).ok().and_then(process_started) == Some(s));
+    }
+    // The leader has exited and waits to be reaped: `kill` answers for it alone as well as for a
+    // member, so the members are listed, and the group lives where one runs (where they cannot
+    // be listed, as `kill` answered).
+    // SAFETY: kill with signal 0 sends nothing; it only asks whether the process is there.
+    if unsafe { libc::kill(g, 0) } == 0 && u32::try_from(g).is_ok_and(zombie) {
+        return a_member_runs(g).unwrap_or(true);
+    }
+    // The leader is gone, reaped: what `kill` answered for is a member of the group.
+    true
+}
+
+/// Whether a process of the group `g` runs that has not exited (a zombie answers `kill` and
+/// runs nothing), for a group whose leader is a zombie. None where the group's members cannot
+/// be listed, or are listed as none (the group has its zombie leader at least).
+fn a_member_runs(g: libc::pid_t) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut pids = vec![0 as libc::pid_t; 4096];
+        let size = libc::c_int::try_from(pids.len() * std::mem::size_of::<libc::pid_t>()).ok()?;
+        // SAFETY: the buffer holds `size` bytes of pids; the call writes no more.
+        let n = unsafe { libc::proc_listpgrppids(g, pids.as_mut_ptr().cast(), size) };
+        // It gives the number of pids written (a zombie among them), and 0 both for a group of
+        // none and on an error (a buffer too small: errno ENOMEM), never -1 (macOS 27, by a
+        // probe): so none listed is not known to be none.
+        let n = usize::try_from(n).ok().filter(|n| *n > 0)?;
+        Some(
+            pids[..n.min(pids.len())]
+                .iter()
+                .any(|p| *p > 0 && pid_alive(i64::from(*p))),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let want = g.to_string();
+        let mut runs = false;
+        for e in std::fs::read_dir("/proc").ok()?.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                continue;
+            };
+            // After the name: the state, the parent, the group.
+            if let Some(f) = stat_fields(pid)
+                && f.get(2) == Some(&want)
+                && f.first().is_some_and(|st| st != "Z")
+            {
+                runs = true;
+                break;
+            }
+        }
+        Some(runs)
+    }
 }
 
 pub fn hostname() -> String {

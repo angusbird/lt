@@ -64,6 +64,10 @@ keeps are what a version number promises.
 - A held run's claim (`held/N/claim.json`) keeps the version of the lt that made it
   (`version`), so a later lt can tell an earlier one's starter; a claim without it is read as
   before.
+- A command's process group whose only process left is its leader, exited and not yet reaped
+  (a zombie), is no longer taken for still running: `lt queue cancel N --running` said such a
+  run "may still be running" and exited 1, and `retry`, `lt doctor` and a drain's look at a run
+  whose starter is gone read it as going, until its parent reaped it.
 
 ## [1.1.0] - 2026-12-02
 

@@ -324,6 +324,50 @@ fn a_group_whose_leader_is_a_zombie_lives_while_a_member_runs() {
     assert!(lives, "its member still runs");
 }
 
+/// A group whose leader has exited and been reaped, with a member it left running (a shell that
+/// backgrounded a child and exited), lives: `kill(-g, 0)`'s answer stands there, as it did
+/// before zombies were told apart.
+#[test]
+fn a_group_whose_leader_is_reaped_lives_while_a_member_runs() {
+    use std::os::unix::process::CommandExt;
+    // The leader waits on its input, so its start is read while it lives; closed, it exits.
+    let mut leader = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 30 & read -r _"])
+        .stdin(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let g = leader.id();
+    let start = process_started(g);
+    assert!(start.is_some());
+    drop(leader.stdin.take());
+    leader.wait().unwrap();
+    let lives = group_lives(i64::from(g), start);
+    // SAFETY: KILL to the test's own group alone, the member it left.
+    unsafe { libc::kill(-libc::pid_t::try_from(g).unwrap(), libc::SIGKILL) };
+    assert!(lives, "its member still runs");
+}
+
+/// A group whose only process is its leader, exited and not yet reaped, does not live: a
+/// process that has exited is not running, whoever has yet to reap it (`kill(-g, 0)` still
+/// answers for such a group on Linux).
+#[test]
+fn a_group_whose_only_process_is_its_zombie_leader_does_not_live() {
+    use std::os::unix::process::CommandExt;
+    let mut leader = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 0.2"])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let g = leader.id();
+    let start = process_started(g);
+    assert!(start.is_some());
+    exited_not_reaped(g);
+    let lives = group_lives(i64::from(g), start);
+    leader.wait().unwrap();
+    assert!(!lives, "nothing of it runs");
+}
+
 /// A command that has ended past its deadline is not read: the deadline is asked before the
 /// child is reaped, so how quickly it ended changes nothing. The child here has exited (waited
 /// for without reaping it) before the deadline, already past, is asked.
