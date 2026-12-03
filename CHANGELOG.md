@@ -13,6 +13,10 @@ keeps are what a version number promises.
 - A run asked to queue (`lt run --queue`, or a shim's `queue`) inside another timed run, which
   never waits its turn there, says so on standard error, once inside that run, where it was
   silent. It runs as before.
+- `lt queue mine` shows a report's first three lines of text, passing over blank lines,
+  headings, rules and code fences' own lines, where it showed its first three lines whatever
+  they were: a report that opened with headings showed headings only. `--json`'s
+  `report.lines` holds the same lines.
 
 ## [1.1.0] - 2026-12-02
 

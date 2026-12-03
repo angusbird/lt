@@ -419,17 +419,49 @@ pub fn cmd_mine(c: &Config, asker: Option<&str>, unseen: bool, json: bool) -> Re
     Ok(())
 }
 
-/// A report's first lines as `mine` shows them, redacted, and how many it has.
+/// A report's first lines of text as `mine` shows them, redacted, and how many lines it has.
 fn shown_lines(c: &Config, report: &Report) -> (Vec<String>, usize) {
     (
-        report
-            .text
-            .lines()
+        text_lines(&report.text)
+            .into_iter()
             .take(SHOWN)
             .map(|line| words(c, line))
             .collect(),
         report.text.lines().count(),
     )
+}
+
+/// A report's lines of text: its lines less blank ones (inside a fence too), headings (`#` to
+/// `######`), rules and a setext heading's underline (a line of `-`, `=`, `*` or `_` alone), and
+/// a code fence's own lines (any other line inside a fence is text). Where none is left, its lines as they are: a report
+/// of headings alone shows its headings.
+pub fn text_lines(text: &str) -> Vec<&str> {
+    let heading = |t: &str| {
+        let hashes = t.len() - t.trim_start_matches('#').len();
+        (1..=6).contains(&hashes) && t[hashes..].chars().next().is_none_or(char::is_whitespace)
+    };
+    let rule = |t: &str| {
+        t.chars()
+            .next()
+            .is_some_and(|c| "-=*_".contains(c) && t.chars().all(|x| x == c || x == ' '))
+    };
+    let mut fenced = false;
+    let text_only: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            let t = line.trim();
+            if t.starts_with("```") || t.starts_with("~~~") {
+                fenced = !fenced;
+                return false;
+            }
+            !t.is_empty() && (fenced || !(heading(t) || rule(t)))
+        })
+        .collect();
+    if text_only.is_empty() {
+        text.lines().collect()
+    } else {
+        text_only
+    }
 }
 
 fn mine_json(c: &Config, row: &Mine) -> Value {
@@ -544,7 +576,7 @@ fn mine_lines(c: &Config, clock: &Clock, r: &Mine) {
         for l in lines {
             println!("  | {l}");
         }
-        if n > SHOWN {
+        if n > SHOWN.min(text_lines(&rep.text).len()) {
             println!("  {n} lines in all (lt queue report {})", e.run.id);
         }
     }

@@ -4677,6 +4677,51 @@ fn a_report_is_kept_whole_replaced_whole_and_shown_three_lines_redacted() {
     assert!(show.contains("changed since it was reported"), "{show}");
 }
 
+/// `mine` shows a report's first three lines of text: headings, blank lines, rules and code
+/// fences' own lines passed over (a fenced line is text), so a report that opens with headings
+/// shows what it says; "lines in all" wherever a line is not shown. A report with no line of
+/// text shows its first lines as they are.
+#[test]
+fn mine_shows_a_reports_first_lines_of_text() {
+    let p = project(NIGHT);
+    hold_for(&p, "ana", "a", "true");
+    let o = at(&p, &NIGHT_AT("00:10"), &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    p.write(
+        "r.md",
+        "# Night run\n\n## Outcome\n\nall green\n---\n```\n\nbuild ok\n```\n## Next\nnothing to do\nnot shown\n",
+    );
+    let o = at(&p, MORNING, &["queue", "report", "1", "r.md"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let mine = at(&p, MORNING, &["queue", "mine", "--asker", "ana"]).stdout;
+    for shown in ["| all green", "| build ok", "| nothing to do"] {
+        assert!(mine.contains(shown), "{shown}: {mine}");
+    }
+    for not in ["Night run", "Outcome", "| ---", "| ```", "not shown"] {
+        assert!(!mine.contains(not), "{not}: {mine}");
+    }
+    assert!(
+        !mine.lines().any(|l| l.trim_end() == "|"),
+        "a blank line shown: {mine}"
+    );
+    assert!(
+        mine.contains("13 lines in all (lt queue report 1)"),
+        "{mine}"
+    );
+    let v = json_at(&p, MORNING, &["queue", "mine", "--asker", "ana"], &[]);
+    assert_eq!(
+        v["runs"][0]["report"]["lines"],
+        serde_json::json!(["all green", "build ok", "nothing to do"]),
+        "{v}"
+    );
+    p.write("h.md", "# A\n## B\n");
+    let o = at(&p, MORNING, &["queue", "report", "1", "h.md"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let mine = at(&p, MORNING, &["queue", "mine", "--asker", "ana"]).stdout;
+    assert!(mine.contains("| # A") && mine.contains("| ## B"), "{mine}");
+    assert!(!mine.contains("lines in all"), "{mine}");
+}
+
 /// The night `summary` is read of: #1 ended and reported; #2 ended, retried and run again in
 /// the same opening; #3 started and stopped by bo (its lines as its starter and a cancel write
 /// them); #4 held during the night and left past `until`, still held.

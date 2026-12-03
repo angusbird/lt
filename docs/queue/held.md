@@ -339,8 +339,10 @@ running, finds its results when it next looks:
   changed by hand since is still printed, and said to have changed.
 - `lt queue mine [--unseen] [--asker NAME]`: the runs an asker asked for, each with how it
   stands (held, running, ended with its exit and how long it took against the estimate it
-  started with, stopped and by whom, left and why, cancelled), and the first three lines of its
-  report, redacted as what a run is for is. `--unseen`: only those that are over and not yet
+  started with, stopped and by whom, left and why, cancelled), and the first three lines of text
+  of its report, redacted as what a run is for is: blank lines, headings, rules and a code
+  fence's own lines are passed over (any other line inside a fence is text), so a report that opens
+  with headings shows what it says; one with no line of text shows its first lines as they are. `--unseen`: only those that are over and not yet
   acknowledged.
 - `lt queue ack N [--by NAME]`: marks a run that is over as read. A retry makes it unseen again
   once its new attempt is over; a second `ack` writes nothing.
