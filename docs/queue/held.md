@@ -172,9 +172,28 @@ then; no plan made now can see that.
 
 - `lt queue show N` (`3` or `#3`): what it runs and where, what for, who asked, and each change
   of its state with its time and who made it. `--json` for all of it.
-- `lt queue cancel N [--by NAME]`: taken out before it runs; it stays listed by `show`. A run
-  being started (claimed, waiting its turn in the queue) or running is not cancelled: `cancel`
+- `lt queue cancel N [--by NAME]`: taken out before its command starts; it stays listed by
+  `show`. A run being started (claimed by a drain or `lt run --held-run`, its starter waiting
+  its turn in the queue) is cancelled too: its starter is taken out of the queue at once and
+  leaves without starting the command (it exits 79, as a run taken out of the queue does), and
+  `cancel` says once it has left. A run whose command has started is not cancelled: `cancel`
   says so and names `cancel N --running`.
+- `lt queue cancel N --running [--by NAME]` on a run being started: its attempt is stopped
+  before its command, `stopped` with who asked, and its starter taken out of the queue; nothing
+  ran, so nothing is signalled. It is over as any stopped run is: `retry` holds it again (and
+  counts toward `max_retries`), once its starter has left (`retry` refuses while it lives:
+  the attempt is still stopping), `mine --unseen` shows it, and its hook runs with `stopped`
+  and no exit. A starter never starts an attempt that was stopped, or a run that was
+  cancelled, while it waited, whatever came after.
+- **Upgrade lt with no drain going.** A starter of an lt before 1.1.1 does not read a cancel or
+  a stop of a run being started: taken out of the queue, it writes its own `left`, which that lt
+  reads as held again. So `cancel` and `cancel --running` wait for the starter to leave (ten
+  seconds and one look of the queue's `poll` at most), read the history again, and write their
+  line again after such a `left`, so the last word any version reads is theirs; `--running`
+  then runs the hook, which that starter does not. Where that starter's turn had come and it
+  started the command, `cancel` says so and exits 1, naming `cancel N --running`, and its
+  `cancelled` is history: the run is read as running, by every lt. `cancel N --running` stops
+  it as it stops a running run.
 - `lt queue cancel N --running [--by NAME]`: a held run that is going stopped, as a stop of
   `lt run` stops one. Its starter is sent TERM and passes it on: to the command's own process
   group where the run has one (a drain's run, or one started by hand in the background), or to
@@ -188,6 +207,20 @@ then; no plan made now can see that.
   what is left. Its history keeps `stopped` with who asked, which the `ended` its starter
   writes after does not undo; a drain says it was stopped, and counts it no failure. A run
   started on another host is not stopped from this one.
+- **What each command does, by the run's state.** "Starting" is claimed, its starter waiting
+  its turn in the queue or about to, its command not begun. A run claimed on another host is
+  never cancelled or stopped from this one: each refuses, naming the host.
+
+  | | held | starting | running |
+  | --- | --- | --- | --- |
+  | `lt queue cancel N` | cancelled: it will not run | out of the queue, cancelled: it will not run | refused, naming `--running` |
+  | `lt queue cancel N --running` | refused, naming `cancel N` | out of the queue, its attempt stopped before its command | stopped: its command's group signalled |
+  | `lt queue leave` (its starter's ticket) | nothing to take out | out of the queue, still held: the next opening starts it | not taken out: its turn has come |
+
+  A run whose starter died after its claim, before its command, is shown as held (the next drain
+  holds it again); `cancel N` takes it out, and `cancel N --running` stops its attempt as one
+  being started, running its hook, since no starter is left to.
+
 - `lt queue retry N [--by NAME]`: a run that ended (or was stopped) held again for its window's
   next drain, its claim set aside and kept (`held/N/claims/K.json`), `retried` in its history.
   At most `[queue.held] max_retries` times (1 unless set, 0 to 10; a larger value from a file
@@ -207,6 +240,8 @@ then; no plan made now can see that.
   attempt: a line of an earlier one that lands late (a stopped starter's `ended` after a retry)
   is history, and never ends the attempt that is going; so is a `stopped` written after its own
   attempt's `ended` (the run ended by itself as it was being stopped, and `cancel` says so).
+  An attempt stopped before its command has its `stopped` and no `running`; a run cancelled
+  while it was being started has its `cancelled` alone: neither is followed by a `left`.
 - `lt queue held --remove-half N`: a half-written run's directory (no `run.json`, older than an
   hour, as `lt doctor` names it) removed by its full path; a whole run, or a younger one, is
   refused.
@@ -294,7 +329,8 @@ project's file not allowed sets it for nothing until `lt allow` ([trust](../trus
   another drain holds, and says so.
 - **One starter a run.** Whoever starts a held run first claims it (`held/N/claim.json`), under
   the held runs' lock, which `cancel` takes too: a run cancelled first is never started, and
-  one claimed first is not cancelled. Any other starter is refused, naming who holds it; a drain
+  one claimed first is taken out as it waits its turn, until its command starts ([what each
+  command does](#one-held-run)). Any other starter is refused, naming who holds it; a drain
   whose run another claimed meanwhile says it was not started there, and counts no failure.
   `lt run --held-run N` starts one held run at once, window or not (it refuses where held runs
   are turned off); its history says it was started by hand.
@@ -371,7 +407,9 @@ running, finds its results when it next looks:
 - `lt queue summary [--window W] [--on DATE]`: one opening's account: each run started in it
   (one line a start: a run retried and started again in the same opening has two), with who
   asked, what for, when it started and ended, how long against its estimate, its exit or who
-  stopped it, and whether it was reported; what was left unrun and why; and what is still held.
+  stopped it, and whether it was reported; what was left unrun and why; what was taken out as it
+  waited its turn (claimed in that opening, and cancelled or stopped while that claim waited,
+  before its command), and by whom; and what is still held.
   By default the latest opening whose `until` has passed; `--on` the one that opens on that date,
   in the project's zone. A run started by hand outside its window is in no opening's account.
 

@@ -76,6 +76,9 @@ pub struct Claim {
     /// whose output is not kept, and in a claim made before lt 1.1.1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_from: Option<u64>,
+    /// The version of the lt that made it (since 1.1.1); None: an earlier lt's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 impl Claim {
@@ -121,15 +124,10 @@ pub(super) fn take_claim(state: &Path, id: u64, claim: &Claim) -> Result<bool> {
     fsutil::write_new(&run_dir(state, id)?.join(CLAIM), &text)
 }
 
-/// The claim set aside under the lock, so the run can be claimed again: kept as
-/// `claims/K.json` (the next K free) for whoever reads its history.
-fn set_claim_aside(state: &Path, id: u64) -> Result<()> {
-    let _lock = super::lock(state)?;
-    claim_aside_under_lock(state, id)
-}
-
-/// The claim set aside, by one that holds the held runs' lock already (`retry`): as
-/// `claims/K.json`, K its attempt (or the next free, where that is taken or it has none).
+/// The claim set aside, by one that holds the held runs' lock already (`retry`,
+/// [`claim_aside_owing`]), so the run can be claimed again: kept as `claims/K.json`, K its
+/// attempt (or the next free, where that is taken or it has none), for whoever reads its
+/// history.
 pub(super) fn claim_aside_under_lock(state: &Path, id: u64) -> Result<()> {
     let dir = run_dir(state, id)?;
     let Ok(text) = std::fs::read(dir.join(CLAIM)) else {
@@ -230,7 +228,7 @@ pub fn cmd_held_run(id: &str, by: Option<&str>, ask: crate::queue::Ask) -> Resul
     match start_claimed(&c, &state, &e, k, &by, ask, &began) {
         Err(err) if !began.get() => {
             let now = c.clock().map_or(0.0, |k| k.epoch());
-            not_started(&state, &e, k, &err.to_string(), now)?;
+            not_started(&c, &state, &e, k, &err.to_string(), now)?;
             Err(err)
         }
         other => other,
@@ -283,12 +281,14 @@ fn claim(c: &Config, state: &Path, n: u64, by: &str) -> Result<(Entry, Option<u6
             .then(|| std::fs::metadata(run_dir(state, n).ok()?.join(LOG)).ok())
             .flatten()
             .map(|m| m.len()),
+        version: Some(env!("CARGO_PKG_VERSION").to_string()),
     };
-    // Two guards, each covering the other: the lock over the read and the claim (which alone
-    // orders a claim against a cancel), and the claim made without replacing (which alone keeps
+    // Two guards, each covering the other: the lock over the read and the claim (which orders a
+    // claim against a cancel; the starter's last word, under the same lock, orders the start
+    // against it again), and the claim made without replacing (which alone keeps
     // one starter where the lock is not had, an older or a later lt's). With either gone the
     // other still keeps one starter a run (`two_starters_let_go_together_run_it_once` fails only
-    // with both gone); `a_cancel_let_in_between_the_read_and_the_claim_waits_and_is_refused`
+    // with both gone); `a_cancel_let_in_between_the_read_and_the_claim_waits_then_takes_it_out`
     // pins the lock, and the unit test `a_claim_in_the_way_refuses_another` the claim.
     if !take_claim(state, n, &mine)? {
         bail!("{}", claimed(claim_of(state, n)));
@@ -298,17 +298,62 @@ fn claim(c: &Config, state: &Path, n: u64, by: &str) -> Result<(Entry, Option<u6
 
 /// A start that failed after its claim and before its command: said in the run's history
 /// (`left`, why `failed`, with the error, closing its attempt `k`) and its claim set aside, so
-/// it is held for the next.
-fn not_started(state: &Path, e: &Entry, k: Option<u64>, error: &str, now: f64) -> Result<()> {
-    set_claim_aside(state, e.run.id)?;
+/// it is held for the next. Where the attempt was stopped meanwhile, its hook runs here.
+fn not_started(
+    c: &Config,
+    state: &Path,
+    e: &Entry,
+    k: Option<u64>,
+    error: &str,
+    now: f64,
+) -> Result<()> {
+    let owed = claim_aside_owing(state, e.run.id, k)?;
     let mut more = Map::new();
     more.insert("why".into(), json!(FAILED));
     more.insert("error".into(), json!(error));
-    super::event_with(state, e.run.id, "left", now, None, with_attempt(more, k))
+    super::event_with(state, e.run.id, "left", now, None, with_attempt(more, k))?;
+    stop_hook(c, state, owed.as_ref(), k);
+    Ok(())
+}
+
+/// Whether the attempt `k` was stopped before its command: a `stopped` of it in force, and no
+/// `running`. Its hook is then owed, as `stopped`, by whoever sets its claim aside.
+fn stopped_before_command(e: &Entry, k: Option<u64>) -> bool {
+    let lines = super::attempt_lines(&e.events, k);
+    k.is_some()
+        && lines.iter().any(|ev| ev.event == "stopped")
+        && lines.iter().all(|ev| ev.event != "running")
+}
+
+/// The claim set aside under the lock, by a starter leaving any way but by its stop (a failure,
+/// the queue left, its directory gone): the run as it then stood where this set aside the claim
+/// of the attempt `k` and that attempt was stopped before its command, so that its hook is owed
+/// here. The stop, written under the same lock, left the hook to the living starter: it runs
+/// once, by whoever sets the claim aside.
+fn claim_aside_owing(state: &Path, n: u64, k: Option<u64>) -> Result<Option<Entry>> {
+    let _lock = super::lock(state)?;
+    let mine = claim_of(state, n).is_some_and(|cl| k.is_some() && cl.attempt == k);
+    claim_aside_under_lock(state, n)?;
+    Ok(super::read(state, n)?.filter(|now| mine && stopped_before_command(now, k)))
+}
+
+/// The hook of a stopped attempt, where [`claim_aside_owing`] found it owed.
+pub(super) fn stop_hook(c: &Config, state: &Path, owed: Option<&Entry>, k: Option<u64>) {
+    if let Some(now) = owed {
+        let end = super::hook::End {
+            state: "stopped",
+            exit: None,
+        };
+        super::hook::on_end(c, state, now, k, &end);
+    }
 }
 
 /// The claimed run started: its directory judged and entered, its configuration read, its
 /// command run through the queue with the environment it was held with; its exit.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one start in its order: judged, entered, its starter's words and its end, each a step a test pins"
+)]
 fn start_claimed(
     c: &Config,
     state: &Path,
@@ -387,6 +432,8 @@ fn start_claimed(
         (n, state),
         keep,
     ));
+    let at = state.to_path_buf();
+    t.starter.taken_out = Some(Box::new(move || out_why(&at, n, attempt)));
     let (clock, at) = (t.clock.clone(), state.to_path_buf());
     t.starter.group = Some(Box::new(move |pgid, pgid_start| {
         let mut more = Map::new();
@@ -529,7 +576,38 @@ fn left_unrun(
         eprintln!("lt: {why}: not run");
         return Ok(());
     }
-    set_claim_aside(state, e.run.id)?;
+    // Cancelled, or this attempt stopped, while it waited: the cancel's line says what came of
+    // it, so none is written here (an earlier lt reads the run as that line left it); its claim
+    // set aside, and a stop's hook run, since this attempt is over, by whoever sets the claim
+    // aside, once.
+    if matches!(left.why, "cancelled" | "stopped") {
+        // Its own claim alone: never a later starter's, made once this attempt was over.
+        let mine = {
+            let _lock = super::lock(state)?;
+            let mine = claim_of(state, e.run.id).is_some_and(|cl| cl.pid == std::process::id());
+            if mine {
+                claim_aside_under_lock(state, e.run.id)?;
+            }
+            mine
+        };
+        eprintln!(
+            "lt: {} was {} before its command started: not run",
+            e.tag(),
+            left.why
+        );
+        if left.why == "stopped"
+            && mine
+            && let Some(now) = super::read(state, e.run.id)?
+        {
+            let end = super::hook::End {
+                state: "stopped",
+                exit: None,
+            };
+            super::hook::on_end(c, state, &now, k, &end);
+        }
+        return Ok(());
+    }
+    let owed = claim_aside_owing(state, e.run.id, k)?;
     let mut more = Map::new();
     more.insert("why".into(), json!(left.why));
     if let Some(o) = opening {
@@ -539,12 +617,45 @@ fn left_unrun(
         more.insert("error".into(), json!(err));
     }
     super::event_with(state, e.run.id, "left", now, None, with_attempt(more, k))?;
+    stop_hook(c, state, owed.as_ref(), k);
     eprintln!(
         "lt: {} left the queue unrun ({}): held for the next opening",
         e.tag(),
         left.why
     );
     Ok(())
+}
+
+/// Why a start must not go on, where its run says so: cancelled, or this very attempt stopped
+/// while its starter waited (`lt queue cancel N`, with or without `--running`), or closed by a
+/// `retried` since (which makes a new attempt, which only a new claim may start: this starter
+/// leaves). Read from the lines in force ([`super::in_force`]) and, for a cancel, only those
+/// since the `retried` that made this attempt: nothing written before that retry counts
+/// against the attempt after it.
+fn out_why(state: &Path, n: u64, attempt: Option<u64>) -> Option<&'static str> {
+    let e = super::read(state, n).ok().flatten()?;
+    let Some(k) = attempt else {
+        return match e.state {
+            State::Cancelled => Some("cancelled"),
+            State::Stopped => Some("stopped"),
+            _ => None,
+        };
+    };
+    let lines = super::in_force(&e.events);
+    let since = lines
+        .iter()
+        .rposition(|ev| ev.event == "retried" && super::attempt_of(ev).is_none_or(|j| j < k))
+        .map_or(0, |i| i + 1);
+    if lines[since..].iter().any(|ev| ev.event == "cancelled") {
+        return Some("cancelled");
+    }
+    let closed = lines[since..]
+        .iter()
+        .any(|ev| ev.event == "stopped" && super::attempt_of(ev).is_none_or(|j| j == k))
+        || lines
+            .iter()
+            .any(|ev| ev.event == "retried" && super::attempt_of(ev).is_some_and(|j| j >= k));
+    closed.then_some("stopped")
 }
 
 /// The starter's last word, asked as the run's turn comes, just before its command starts: a
@@ -564,6 +675,30 @@ fn last_word(
 ) -> crate::timer::LastWord {
     let (clock, at, who) = (clock.clone(), state.to_path_buf(), by_words(by));
     Box::new(move |estimated: Option<f64>| {
+        let failed = |err: Error| {
+            Some(Leave {
+                why: FAILED,
+                code: 1,
+                error: Some(err.to_string()),
+            })
+        };
+        // Under the held runs' lock, which `cancel` writes under: a cancel or a stop of this
+        // start is read here, or comes after `running` and finds the run going. Taken holding no
+        // queue's lock (the turn is a ticket): see `take_out_starting` for the order.
+        let _lock = match super::lock(&at) {
+            Ok(l) => l,
+            Err(err) => return failed(err),
+        };
+        if let Err(err) = test_point("last-word") {
+            return failed(err);
+        }
+        if let Some(why) = out_why(&at, n, attempt) {
+            return Some(Leave {
+                why,
+                code: crate::queue::TAKEN_OUT,
+                error: None,
+            });
+        }
         if until.is_some_and(|u| clock.epoch() > u) {
             return Some(Leave::again("until"));
         }
@@ -582,11 +717,7 @@ fn last_word(
         }
         let more = with_attempt(more, attempt);
         if let Err(err) = super::event_with(&at, n, "running", clock.epoch(), Some(&who), more) {
-            return Some(Leave {
-                why: FAILED,
-                code: 1,
-                error: Some(err.to_string()),
-            });
+            return failed(err);
         }
         began.set(true);
         None
@@ -631,6 +762,19 @@ fn leave_for_good(
     } else {
         "now leads outside the project"
     };
+    // An attempt stopped before its command stays stopped (its `left` is not in force after the
+    // stop), and its hook is owed, as `stopped`, by whoever sets its claim aside: here, where it
+    // is this attempt's, so no drain finds it after and runs the hook again.
+    let (stopped, owed) = {
+        let _lock = super::lock(state)?;
+        let now = super::read(state, e.run.id)?;
+        let stopped = now.as_ref().is_some_and(|x| stopped_before_command(x, k));
+        let mine = stopped && claim_of(state, e.run.id).is_some_and(|cl| cl.attempt == k);
+        if mine {
+            claim_aside_under_lock(state, e.run.id)?;
+        }
+        (stopped, now.filter(|_| mine))
+    };
     let now = c.clock()?.epoch();
     let mut more = Map::new();
     more.insert("why".into(), json!(why));
@@ -641,11 +785,15 @@ fn leave_for_good(
             "t": (now * 10.0).round() / 10.0, "held": e.run.id, "window": e.run.window});
         crate::timer::Timer::new(c.clone())?.append(&line, "starts")?;
     }
-    let end = super::hook::End {
-        state: "left",
-        exit: None,
-    };
-    super::hook::on_end(c, state, e, k, &end);
+    if stopped {
+        stop_hook(c, state, owed.as_ref(), k);
+    } else {
+        let end = super::hook::End {
+            state: "left",
+            exit: None,
+        };
+        super::hook::on_end(c, state, e, k, &end);
+    }
     Ok(format!(
         "{} left: its directory {} {words}; hold it again from where it should run",
         e.tag(),
@@ -867,7 +1015,7 @@ fn settle_gone(c: &Config, state: &Path, e: &Entry, cl: &Claim, now: f64) -> Res
             "its starter (pid {}) was gone before the command started",
             cl.pid
         );
-        not_started(state, e, cl.attempt, &why, now)?;
+        not_started(c, state, e, cl.attempt, &why, now)?;
         println!("{}: {why}: held again", e.tag());
         return Ok(());
     }
@@ -899,6 +1047,49 @@ fn settle_gone(c: &Config, state: &Path, e: &Entry, cl: &Claim, now: f64) -> Res
     Ok(())
 }
 
+/// The hook of an attempt stopped before its command whose starter died before it could run
+/// it (it was alive when the stop was written, so the stop left the hook to it): run here, once,
+/// by whoever sets the dead starter's claim aside under the lock. Called by a drain of the
+/// run's window, and by `retry` ([`missed_under_lock`], once it holds the run again); a claim of
+/// another host, or a living starter, is left alone.
+pub(super) fn hook_if_missed(c: &Config, state: &Path, e: &Entry) -> Result<()> {
+    if e.state != State::Stopped {
+        return Ok(());
+    }
+    let taken = {
+        let _lock = super::lock(state)?;
+        missed_under_lock(state, e.run.id)?
+    };
+    stop_hook(
+        c,
+        state,
+        taken.as_ref().map(|t| &t.0),
+        taken.as_ref().and_then(|t| t.1),
+    );
+    Ok(())
+}
+
+/// Under the held runs' lock: where the run is stopped before its command and its claim is a
+/// dead starter's of this host, that claim set aside; the run as it stood and the attempt, whose
+/// hook ([`stop_hook`]) is then owed by the caller, run once the lock is let go.
+pub(super) fn missed_under_lock(state: &Path, n: u64) -> Result<Option<(Entry, Option<u64>)>> {
+    let Some(cl) = claim_of(state, n) else {
+        return Ok(None);
+    };
+    let Some(now) = super::read(state, n)? else {
+        return Ok(None);
+    };
+    if now.state != State::Stopped
+        || cl.host != fsutil::hostname()
+        || cl.lives()
+        || !stopped_before_command(&now, cl.attempt)
+    {
+        return Ok(None);
+    }
+    claim_aside_under_lock(state, n)?;
+    Ok(Some((now, cl.attempt)))
+}
+
 /// One window drained under its lock.
 fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<Drained> {
     let drains = super::dir_in(state).join("drain");
@@ -918,6 +1109,10 @@ fn drain_window(c: &Config, state: &Path, w: &Window, clock: &Clock) -> Result<D
     for e in super::list(state)?.iter().filter(|e| mine(e)) {
         if e.state.left_alone() {
             alone.push(format!("left alone: {} ({})", e.tag(), e.state.word()));
+            continue;
+        }
+        if e.state == State::Stopped {
+            hook_if_missed(c, state, e)?;
             continue;
         }
         if !matches!(e.state, State::Held | State::Running) {
@@ -1000,6 +1195,11 @@ fn said_after(
         println!("{} not started: exit {code}", e.tag());
         return Ok(true);
     };
+    // Cancelled while it waited its turn: no failure of the drain's.
+    if e.state == State::Cancelled {
+        println!("{} cancelled before its command started", e.tag());
+        return Ok(false);
+    }
     // What its attempt wrote, and nothing of another's.
     let lines = super::attempt_lines(&e.events, mine.attempt);
     // Stopped by a person while it ran (`cancel --running`), before its end: said, and no
@@ -1011,11 +1211,16 @@ fn said_after(
         .rfind(|(i, ev)| ev.event == "stopped" && ended_at.is_none_or(|j| *i < j))
     {
         println!(
-            "{} stopped{}",
+            "{} stopped{}{}",
             e.tag(),
             stop.by
                 .as_deref()
-                .map_or_else(String::new, |b| format!(" by {b}"))
+                .map_or_else(String::new, |b| format!(" by {b}")),
+            if lines.iter().any(|ev| ev.event == "running") {
+                ""
+            } else {
+                " before its command started"
+            }
         );
         return Ok(false);
     }

@@ -148,7 +148,13 @@ impl Timer {
         let turn = match queue.map(|p| crate::queue::turn_prepared(p, &self.clock, false)) {
             Some(crate::queue::Outcome::Refused(code)) => {
                 let why = match code {
-                    crate::queue::TAKEN_OUT => Some("leave"),
+                    crate::queue::TAKEN_OUT => Some(
+                        self.starter
+                            .taken_out
+                            .as_mut()
+                            .and_then(|f| f())
+                            .unwrap_or("leave"),
+                    ),
                     crate::queue::GAVE_UP => Some("gave-up"),
                     _ => None,
                 };

@@ -287,6 +287,111 @@ fn a_left_that_keeps_it_holds_it_and_its_group_changes_nothing() {
     assert_eq!(s, State::Running);
 }
 
+/// A `left` after a cancel, or after a stop of its own attempt (a start that failed after it,
+/// or an earlier lt's starter taken out of the queue), never makes the run held again.
+#[test]
+fn a_left_after_a_cancel_or_a_stop_keeps_it_cancelled_or_stopped() {
+    let ev = |name: &str, why: Option<&str>, attempt: Option<u64>| {
+        let mut more = serde_json::Map::new();
+        if let Some(w) = why {
+            more.insert("why".into(), w.into());
+        }
+        if let Some(k) = attempt {
+            more.insert("attempt".into(), k.into());
+        }
+        Event {
+            event: name.into(),
+            t: 0.0,
+            by: None,
+            more,
+        }
+    };
+    let s = super::state_of(&[
+        ev("held", None, None),
+        ev("cancelled", None, None),
+        ev("left", Some("failed"), Some(1)),
+    ]);
+    assert_eq!(s, State::Cancelled);
+    let s = super::state_of(&[
+        ev("held", None, None),
+        ev("stopped", None, Some(1)),
+        ev("left", Some("leave"), Some(1)),
+    ]);
+    assert_eq!(s, State::Stopped);
+}
+
+/// Each attempt's lines are read as they stand: a stop or a cancel that an earlier lt's starter
+/// ran past (its `running` after) is history, so is the `left` such a starter writes as it is
+/// taken out, and the line written again after it. What an attempt wrote is read as what it did.
+#[test]
+fn lines_an_earlier_lts_starter_made_history_are_not_read_as_the_attempts() {
+    let ev = |name: &str, attempt: Option<u64>| {
+        let mut more = serde_json::Map::new();
+        if let Some(k) = attempt {
+            more.insert("attempt".into(), k.into());
+        }
+        if name == "left" {
+            more.insert("why".into(), "leave".into());
+        }
+        Event {
+            event: name.into(),
+            t: 0.0,
+            by: None,
+            more,
+        }
+    };
+    let names = |lines: Vec<&Event>| lines.iter().map(|e| e.event.clone()).collect::<Vec<_>>();
+    // Stopped as it waited, and started all the same, then stopped as a running run, then ended.
+    let ran = [
+        ev("held", None),
+        ev("stopped", Some(1)),
+        ev("running", Some(1)),
+        ev("stopped", Some(1)),
+        ev("ended", Some(1)),
+    ];
+    assert_eq!(
+        names(super::attempt_lines(&ran, Some(1))),
+        ["running", "stopped", "ended"]
+    );
+    assert_eq!(super::state_of(&ran), State::Stopped);
+    // Stopped as it waited, its starter's `left`, and the stop written again: one stop.
+    let left = [
+        ev("held", None),
+        ev("stopped", Some(1)),
+        ev("left", Some(1)),
+        ev("stopped", None),
+    ];
+    assert_eq!(names(super::in_force(&left)), ["held", "stopped"]);
+    assert_eq!(super::state_of(&left), State::Stopped);
+    // Cancelled, and started all the same: running, then retried and running again.
+    let cancelled = [
+        ev("held", None),
+        ev("cancelled", None),
+        ev("running", Some(1)),
+        ev("stopped", Some(1)),
+        ev("retried", Some(1)),
+    ];
+    assert_eq!(super::state_of(&cancelled[..3]), State::Running);
+    assert!(
+        super::in_force(&cancelled)
+            .iter()
+            .all(|e| e.event != "cancelled")
+    );
+    assert_eq!(super::state_of(&cancelled), State::Held);
+}
+
+/// A claim made by an lt before 1.1.1 has no `version`, and is read all the same, as an
+/// earlier lt's.
+#[test]
+fn a_claim_without_a_version_is_read_as_an_earlier_lts() {
+    let cl: super::drain::Claim = serde_json::from_str(
+        r#"{"pid":1,"pid_start":2,"host":"h","t":0.0,"by":"drain:night","attempt":1}"#,
+    )
+    .unwrap();
+    assert_eq!(cl.version, None);
+    assert_eq!(cl.attempt, Some(1));
+}
+
 /// A claim is exclusive of itself, whatever was read before it: with a claim already in the
 /// way, another is refused and the first is left as it was.
 #[test]
@@ -301,6 +406,7 @@ fn a_claim_in_the_way_refuses_another() {
         by: "hand".into(),
         attempt: None,
         log_from: None,
+        version: None,
     };
     assert!(super::drain::take_claim(d.path(), 1, &claim(1)).unwrap());
     let first = std::fs::read_to_string(d.path().join("held/1/claim.json")).unwrap();

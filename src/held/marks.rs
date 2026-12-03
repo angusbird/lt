@@ -51,14 +51,15 @@ pub fn asker_var() -> Option<String> {
 }
 
 /// The attempt a run's outcome is of, which its marks name: the greatest of its starts'
-/// numbers (`running`), its `left` lines' and each closed retry's plus one. So a retry that never
-/// reaches its next start (cancelled before it, or left for good at it) is an attempt of its own,
-/// which no earlier mark covers. None where no attempt was made.
+/// numbers (`running`), its `left` and `stopped` lines' and each closed retry's plus one. So a
+/// retry that never reaches its next start (cancelled before it, stopped as it waited its turn,
+/// or left for good at it) is an attempt of its own, which no earlier mark covers. None where
+/// no attempt was made.
 pub fn outcome_attempt(events: &[super::Event]) -> Option<u64> {
     events
         .iter()
         .filter_map(|e| match e.event.as_str() {
-            "running" | "left" => super::attempt_of(e),
+            "running" | "left" | "stopped" => super::attempt_of(e),
             "retried" => super::attempt_of(e).map(|k| k + 1),
             _ => None,
         })
@@ -505,9 +506,8 @@ fn mine_json(c: &Config, row: &Mine) -> Value {
 fn by_of(e: &Entry, a: &Attempt) -> Option<String> {
     match e.state {
         State::Stopped => a.stopped_by.clone(),
-        State::Cancelled => e
-            .events
-            .iter()
+        State::Cancelled => super::in_force(&e.events)
+            .into_iter()
             .rev()
             .find(|ev| ev.event == "cancelled")
             .and_then(|ev| ev.by.clone()),
@@ -518,7 +518,12 @@ fn by_of(e: &Entry, a: &Attempt) -> Option<String> {
 /// Why a run left for good: its last `left`'s reason.
 fn left_why(e: &Entry) -> Option<String> {
     (e.state == State::Left)
-        .then(|| e.events.iter().rev().find(|ev| ev.event == "left"))
+        .then(|| {
+            super::in_force(&e.events)
+                .into_iter()
+                .rev()
+                .find(|ev| ev.event == "left")
+        })
         .flatten()
         .and_then(|ev| ev.more.get("why").and_then(Value::as_str).map(String::from))
 }
@@ -709,8 +714,8 @@ fn started_in(c: &Config, e: &Entry, opening: &crate::queue::window::Opening) ->
 /// as a summary's row.
 fn left_in(c: &Config, e: &Entry, opening: &crate::queue::window::Opening) -> Vec<Value> {
     let open = json!(opening.open);
-    e.events
-        .iter()
+    super::in_force(&e.events)
+        .into_iter()
         .filter(|ev| {
             ev.event == "left"
                 && match ev.more.get("opening") {
@@ -723,6 +728,82 @@ fn left_in(c: &Config, e: &Entry, opening: &crate::queue::window::Opening) -> Ve
             row.insert("why".into(), json!(ev.more.get("why")));
             row.insert("t".into(), json!(ev.t));
             Value::Object(row)
+        })
+        .collect()
+}
+
+/// The run taken out as it waited its turn in the opening (a start of this opening, claimed in
+/// it, cancelled or stopped before its command): its row, with why and by whom. Such a run
+/// wrote neither `running` nor `left`, so it is in neither of the other lists. A `cancelled`
+/// carries no attempt: it is of the latest claim's, and only where that attempt was still
+/// waiting when it was written (nothing of it closed it first: its `running`, `ended` or `left`,
+/// or a `retried` of it). One written after, the run merely held, took out no start.
+fn taken_out_in(c: &Config, e: &Entry, opening: &crate::queue::window::Opening) -> Vec<Value> {
+    let Ok(dir) = super::run_dir(&super::dir_in(&c.state_dir), e.run.id) else {
+        return vec![];
+    };
+    let claim_at = |k: Option<u64>| -> Option<(f64, Option<u64>)> {
+        let read = |p: std::path::PathBuf| {
+            std::fs::read(p)
+                .ok()
+                .and_then(|t| serde_json::from_slice::<super::drain::Claim>(&t).ok())
+        };
+        let mut claims: Vec<super::drain::Claim> = std::fs::read_dir(dir.join("claims"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|f| read(f.path()))
+            .collect();
+        claims.extend(read(dir.join("claim.json")));
+        claims
+            .into_iter()
+            .filter(|cl| k.is_none() || cl.attempt == k)
+            .max_by_key(|cl| cl.attempt)
+            .map(|cl| (cl.t, cl.attempt))
+    };
+    let inside = |t: f64| opening.open <= t && t <= opening.until;
+    let lines = super::in_force(&e.events);
+    // Whether the claim's attempt `a` (made at `t`) was closed by a line before the `i`th.
+    let closed_before = |i: usize, (t, a): (f64, Option<u64>)| {
+        lines[..i].iter().any(|x| {
+            matches!(x.event.as_str(), "running" | "ended" | "left" | "retried")
+                && match a {
+                    Some(a) => super::attempt_of(x) == Some(a),
+                    None => x.t >= t,
+                }
+        })
+    };
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, ev)| {
+            let k = super::attempt_of(ev);
+            let why = match ev.event.as_str() {
+                "cancelled" => "cancelled",
+                "stopped"
+                    if k.is_some()
+                        && super::attempt_lines(&e.events, k)
+                            .iter()
+                            .all(|l| l.event != "running") =>
+                {
+                    "stopped"
+                }
+                _ => return None,
+            };
+            // Claimed in this opening, and the stop or cancel after that claim; a cancel only
+            // while that claim's attempt still waited.
+            let (claimed, _) = claim_at(k)
+                .filter(|&(t, _)| inside(t) && t <= ev.t)
+                .filter(|&cl| k.is_some() || !closed_before(i, cl))?;
+            let mut row = about(c, e);
+            row.insert("why".into(), json!(why));
+            row.insert("by".into(), json!(ev.by.as_deref().map(|b| words(c, b))));
+            row.insert("claimed".into(), json!(claimed));
+            row.insert("t".into(), json!(ev.t));
+            if let Some(k) = k {
+                row.insert("attempt".into(), json!(k));
+            }
+            Some(Value::Object(row))
         })
         .collect()
 }
@@ -747,6 +828,16 @@ pub fn cmd_summary(c: &Config, window: Option<&str>, on: Option<&str>, json: boo
     });
     let runs: Vec<Value> = started.into_iter().map(|(_, row)| row).collect();
     let left: Vec<Value> = all.iter().flat_map(|e| left_in(c, e, &opening)).collect();
+    let mut taken_out: Vec<Value> = all
+        .iter()
+        .flat_map(|e| taken_out_in(c, e, &opening))
+        .collect();
+    taken_out.sort_by(|x, y| {
+        x["t"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&y["t"].as_f64().unwrap_or(0.0))
+    });
     let held: Vec<Value> = all
         .iter()
         .filter(|e| e.state == State::Held)
@@ -760,11 +851,12 @@ pub fn cmd_summary(c: &Config, window: Option<&str>, on: Option<&str>, json: boo
         println!(
             "{}",
             json!({"window": w.name, "open": opening.open, "until": opening.until,
-                   "end_by": opening.end_by, "runs": runs, "left": left, "held": held})
+                   "end_by": opening.end_by, "runs": runs, "left": left, "taken_out": taken_out,
+                   "held": held})
         );
         return Ok(());
     }
-    summary_lines(&clock, &w.name, opening, &runs, &left, &held);
+    summary_lines(&clock, &w.name, opening, &runs, &left, &taken_out, &held);
     Ok(())
 }
 
@@ -788,6 +880,7 @@ fn summary_lines(
     o: crate::queue::window::Opening,
     runs: &[Value],
     left: &[Value],
+    taken_out: &[Value],
     held: &[Value],
 ) {
     let at = |v: &Value| v.as_f64().map(|t| clock.show(t, None));
@@ -845,6 +938,21 @@ fn summary_lines(
             named(l),
             l["why"].as_str().unwrap_or_default(),
             at(&l["t"]).unwrap_or_default()
+        );
+    }
+    if !taken_out.is_empty() {
+        println!("taken out as it waited:");
+    }
+    for t in taken_out {
+        println!(
+            "  {}: {}{} before its command, {}",
+            named(t),
+            t["why"].as_str().unwrap_or_default(),
+            t["by"]
+                .as_str()
+                .map(|b| format!(" by {b}"))
+                .unwrap_or_default(),
+            at(&t["t"]).unwrap_or_default()
         );
     }
     println!("still held:");

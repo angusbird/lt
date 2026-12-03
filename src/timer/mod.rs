@@ -262,6 +262,9 @@ impl Leave {
 /// with (minutes; None where there is none): why it must not, or nothing.
 pub type LastWord = Box<dyn FnMut(Option<f64>) -> Option<Leave>>;
 
+/// A held run's starter's word on why its ticket was taken out of the queue, where its run says.
+pub type TakenOut = Box<dyn FnMut() -> Option<&'static str>>;
+
 /// What a held run's starter is told of its command's process group: its number, and when its
 /// leader started.
 pub type Told = Box<dyn FnMut(i32, Option<u64>)>;
@@ -279,6 +282,9 @@ pub struct Starter {
     pub group: Option<Told>,
     /// Why the run left without its command running, once it has.
     pub left: Option<Leave>,
+    /// Asked where its waiting ticket was taken out of the queue: why, where the held run says
+    /// (`cancelled`, `stopped`); else it is a `leave`.
+    pub taken_out: Option<TakenOut>,
 }
 
 pub struct Timer {

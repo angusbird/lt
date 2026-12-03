@@ -283,8 +283,53 @@ fn left_again(e: &Event) -> bool {
             .is_some_and(|w| AGAIN.contains(&w))
 }
 
-/// The state's events folded: the last wins. An event this lt does not know (a later one's)
-/// makes it [`State::Unknown`], so this lt leaves the run alone. `stopped` (written by `cancel
+/// The history's lines still in force, in order: every line but those a later line has made
+/// history, so that every reader judges a line by the attempt it is of and what came after it.
+/// Dropped:
+/// - a `cancelled` with a `running` after it: an earlier lt's starter, which reads no cancel of
+///   a run being started, started the command all the same (`cancel` says so, and names
+///   `--running`);
+/// - a `stopped` of an attempt with that attempt's `running` after it (the same: the stop is
+///   then written again as a stop of a running run), or with that attempt's `ended` before it
+///   (the run ended by itself as the stop was being written);
+/// - a `left` written just after a `cancelled`, or after a `stopped` of its attempt: an earlier
+///   lt's starter leaving the queue as it was taken out (it reads the run as held again; the
+///   cancel or the stop is written again after it, which is also dropped here as a repeat);
+/// - a `cancelled` or a `stopped` that repeats the line in force just before it.
+///
+/// A line with no attempt's number is of the current attempt.
+pub fn in_force(events: &[Event]) -> Vec<&Event> {
+    let mut out: Vec<&Event> = vec![];
+    for (i, e) in events.iter().enumerate() {
+        let k = attempt_of(e);
+        let same = |x: &Event| k.is_none() || attempt_of(x).is_none() || attempt_of(x) == k;
+        let later = &events[i + 1..];
+        // The line in force just before, the process group's lines passed over.
+        let before = out.iter().rev().find(|x| x.event != "group").copied();
+        let keep = match e.event.as_str() {
+            "cancelled" => {
+                !later.iter().any(|x| x.event == "running")
+                    && before.is_none_or(|b| b.event != "cancelled")
+            }
+            "stopped" => {
+                !(later.iter().any(|x| x.event == "running" && same(x))
+                    || k.is_some() && out.iter().any(|x| x.event == "ended" && attempt_of(x) == k))
+                    && before.is_none_or(|b| b.event != "stopped")
+            }
+            "left" => {
+                before.is_none_or(|b| b.event != "cancelled" && !(b.event == "stopped" && same(b)))
+            }
+            _ => true,
+        };
+        if keep {
+            out.push(e);
+        }
+    }
+    out
+}
+
+/// The state's events in force ([`in_force`]) folded: the last wins. An event this lt does not
+/// know (a later one's) makes it [`State::Unknown`], so this lt leaves the run alone. `stopped` (written by `cancel
 /// --running` before it signals) stays over the `ended` its starter writes after; `retried` holds it again;
 /// `left` with a reason in [`AGAIN`] keeps it held; `group` (its command's process group, after
 /// `running`) changes nothing.
@@ -300,7 +345,7 @@ pub fn state_of(events: &[Event]) -> State {
     let mut s = State::Held;
     let (mut latest, mut closed) = (0, 0);
     let mut ended: Option<u64> = None;
-    for e in events {
+    for e in in_force(events) {
         let k = attempt_of(e);
         if let Some(k) = k
             && OF_AN_ATTEMPT.contains(&e.event.as_str())
@@ -323,6 +368,9 @@ pub fn state_of(events: &[Event]) -> State {
             "ended" if s == State::Stopped => State::Stopped,
             "ended" => State::Ended,
             "stopped" => State::Stopped,
+            // A start that leaves after a cancel or a stop of it (one that failed, say) does
+            // not make the run held again.
+            "left" if matches!(s, State::Cancelled | State::Stopped) => s,
             "left" if left_again(e) => State::Held,
             "group" => s,
             "left" => State::Left,
@@ -350,11 +398,12 @@ fn latest_running(events: &[Event]) -> Option<(usize, Option<u64>)> {
     out
 }
 
-/// The lines the attempt `k` wrote (its starter's, and a stop's of it), in order; every line an
-/// attempt writes where `k` is None (a claim made before attempts were numbered).
+/// The lines in force ([`in_force`]) the attempt `k` wrote (its starter's, and a stop's of
+/// it), in order; every line an attempt writes where `k` is None (a claim made before attempts
+/// were numbered).
 pub fn attempt_lines(events: &[Event], k: Option<u64>) -> Vec<&Event> {
-    events
-        .iter()
+    in_force(events)
+        .into_iter()
         .filter(|e| OF_AN_ATTEMPT.contains(&e.event.as_str()))
         .filter(|e| k.is_none() || attempt_of(e) == k)
         .collect()

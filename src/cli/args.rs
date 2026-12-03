@@ -849,7 +849,9 @@ pub enum QueueCmd {
         force: bool,
         /// Stop a held run that is going, as a stop of `lt run` stops one: TERM to its starter,
         /// which passes it on to the command (its group, where it has one of its own) and sweeps
-        /// what is left once it has ended. Exits 1 where something of it may still run
+        /// what is left once it has ended. Exits 1 where something of it may still run. One being
+        /// started (claimed, its command not begun) is stopped before its command: taken out of
+        /// the queue, nothing signalled, and `lt queue retry` holds it again
         #[arg(long)]
         running: bool,
     },

@@ -29,6 +29,20 @@ keeps are what a version number promises.
   that is said. A script that read the whole log reads it with `--all`, which heads each attempt
   with a line of its own.
 
+### Fixed
+
+- `lt queue cancel N` takes out a held run that is being started (claimed by a drain or
+  `lt run --held-run`, its starter waiting its turn in the queue): its starter leaves the queue
+  at once without starting the command, and the run is cancelled. `lt queue cancel N --running`
+  stops such a run's attempt before its command, as a stop of a running one does (`retry`
+  holds it again, once that starter has left). Both refused it before, and only
+  `lt queue leave` took it out. A starter of lt 1.1.0 does not read such a cancel: upgrade with
+  no drain going (`docs/queue/held.md` says what `cancel` does if one is).
+  `docs/queue/held.md` says what each command does to a run in each state.
+- A held run's claim (`held/N/claim.json`) keeps the version of the lt that made it
+  (`version`), so a later lt can tell an earlier one's starter; a claim without it is read as
+  before.
+
 ## [1.1.0] - 2026-12-02
 
 ### What 1.1 refuses or holds back that 1.0 let pass

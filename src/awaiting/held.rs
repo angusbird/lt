@@ -101,7 +101,8 @@ fn held_now(
     running: Option<&crate::held::Event>,
     end: Option<(f64, Option<f64>)>,
 ) -> HeldNow {
-    let last = |name: &str| e.events.iter().rev().find(|v| v.event == name);
+    let lines = crate::held::in_force(&e.events);
+    let last = |name: &str| lines.iter().rev().find(|v| v.event == name).copied();
     match &e.state {
         State::Held => HeldNow::Held {
             window: e.run.window.clone(),
@@ -125,6 +126,11 @@ fn held_now(
                 minutes: num("minutes"),
             }
         }
+        // Stopped before its command: nothing ran or runs; its starter, if it still lives, only
+        // leaves. The stopped answer at once, never a run going since no start.
+        State::Stopped if stopped_before_command(e) => HeldNow::Stopped {
+            by: last("stopped").and_then(|v| v.by.clone()),
+        },
         State::Stopped if !attempt_over(c, e) => HeldNow::Stopping {
             t0: running.map_or(0.0, |r| r.t),
             pid: crate::held::drain::claim_of(&c.state_dir, e.run.id)
@@ -152,6 +158,21 @@ fn held_now(
             why: other.alone_words(),
         },
     }
+}
+
+/// Whether a held run's stop was of an attempt that never reached its command: its latest
+/// `stopped` names an attempt with no `running`.
+fn stopped_before_command(e: &Entry) -> bool {
+    let lines = crate::held::in_force(&e.events);
+    let Some(stop) = lines.iter().rev().find(|v| v.event == "stopped") else {
+        return false;
+    };
+    let Some(k) = crate::held::attempt_of(stop) else {
+        return false;
+    };
+    crate::held::attempt_lines(&e.events, Some(k))
+        .iter()
+        .all(|v| v.event != "running")
 }
 
 /// Whether a held run's latest attempt is over: its starter's end written, or, its starter

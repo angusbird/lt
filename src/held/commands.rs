@@ -675,9 +675,9 @@ pub fn cmd_cancel(
     }
     let clock = c.clock()?;
     let state = crate::state::ensure(&c.root)?;
-    // Under the lock a starter claims by: a run claimed first is not cancelled, and a starter
-    // let go after this sees it cancelled.
-    let _lock = super::lock(&state)?;
+    // Under the lock a starter claims by and has its last word under: a run whose command began
+    // first is not cancelled, and a starter let go after this sees it cancelled.
+    let lock = super::lock(&state)?;
     let e = entry(c, id)?;
     let claim = super::drain::claim_of(&state, e.run.id);
     let starter = claim.as_ref().map_or_else(String::new, |cl| {
@@ -696,13 +696,6 @@ pub fn cmd_cancel(
             e.run.id
         );
     }
-    if e.state == State::Held && claim.as_ref().is_some_and(super::drain::Claim::holds) {
-        bail!(
-            "{} is starting{starter}: it is not cancelled; once it runs, `lt queue cancel {} --running` stops it",
-            e.tag(),
-            e.run.id
-        );
-    }
     if e.state != State::Held {
         bail!(
             "{} is {}, not held: nothing to cancel",
@@ -710,9 +703,189 @@ pub fn cmd_cancel(
             e.state.word()
         );
     }
+    // Starting: claimed, its starter waiting its turn in the queue (or about to), its command
+    // not begun. Cancelled all the same: the line is written under the lock its starter's last
+    // word takes, so the starter either wrote `running` first (refused above) or reads this.
+    let starting = claim
+        .filter(super::drain::Claim::holds)
+        .map(|cl| refuse_another_hosts(&e, cl))
+        .transpose()?;
     super::event(&state, e.run.id, "cancelled", clock.epoch(), by)?;
-    println!("{} cancelled: it will not run", e.tag());
+    drop(lock);
+    let Some(cl) = starting else {
+        println!("{} cancelled: it will not run", e.tag());
+        return Ok(0);
+    };
+    match settle(c, &state, &e, cl, "cancelled", by)? {
+        Settled::Left { said, .. } => println!("{} cancelled: {said}; it will not run", e.tag()),
+        Settled::NotYet(said) => println!("{} cancelled: {said}", e.tag()),
+        // Its `cancelled` is history now ([`super::in_force`]): every reader, an earlier lt's
+        // too, reads the run by its `running` after it.
+        Settled::Started(now) => {
+            eprintln!(
+                "lt: {} started before it could be taken out (its starter is an earlier lt's, which does not read a cancel){}",
+                e.tag(),
+                if now.state == State::Running {
+                    format!(
+                        ": it is running, and `lt queue cancel {} --running` stops it",
+                        e.run.id
+                    )
+                } else {
+                    format!(": it is {} now", now.state.word())
+                }
+            );
+            return Ok(1);
+        }
+    }
     Ok(0)
+}
+
+/// What came of a starting run's cancel or stop once its starter was taken out of the queue.
+enum Settled {
+    /// Its starter has left without starting the command, in words; and whether it was an
+    /// earlier lt's, which left a `left` (and runs no hook for a stop).
+    Left { said: String, earlier: bool },
+    /// Its starter has not left within the wait; in words.
+    NotYet(String),
+    /// Its starter started the command all the same (an earlier lt's, which reads no such
+    /// line): the run as it now stands.
+    Started(Box<Entry>),
+}
+
+/// A starting run's starter taken out of the queue after `line` (`cancelled`, or `stopped` of
+/// its attempt) was written, and the run read again under the lock once it has left, or
+/// started, or the wait is over. A starter of lt 1.1.1 or later reads the line at its last word
+/// and leaves, writing nothing. One of an earlier lt reads no such line: taken out of the queue
+/// it writes its own `left` (held again, to it), after which `line` is written again, with no
+/// attempt's number (so that lt reads it too: it passes over a line of an attempt a `left` has
+/// closed), as the last word any version reads; or, where its turn had come, it starts the
+/// command. And where such a starter claimed the run again meanwhile (it read the run as held),
+/// that one is taken out too.
+fn settle(
+    c: &Config,
+    state: &Path,
+    e: &Entry,
+    mut cl: super::drain::Claim,
+    line: &str,
+    by: Option<&str>,
+) -> Result<Settled> {
+    let clock = c.clock()?;
+    let here = crate::fsutil::hostname();
+    let mut again = false;
+    loop {
+        let left = take_out_starting(c, state, e.run.id, &cl, line);
+        let _lock = super::lock(state)?;
+        let now = entry(c, &e.run.id.to_string())?;
+        let after: Vec<&str> = now
+            .events
+            .iter()
+            .rev()
+            .take_while(|ev| ev.event != line)
+            .map(|ev| ev.event.as_str())
+            .collect();
+        if after.contains(&"running") {
+            return Ok(Settled::Started(Box::new(now)));
+        }
+        // An earlier lt's `left` (its claim has no version): a starter of 1.1.1 or later that
+        // left (its start failed, or its directory is gone) wrote one the lines in force pass
+        // over, and runs the stop's hook itself.
+        if after.contains(&"left") && cl.version.is_none() {
+            super::event(state, e.run.id, line, clock.epoch(), by)?;
+            again = true;
+        }
+        match super::drain::claim_of(state, e.run.id) {
+            Some(next) if next.pid != cl.pid && next.host == here && next.lives() => {
+                cl = next;
+                continue;
+            }
+            _ => {}
+        }
+        let words = if left {
+            format!(
+                "taken out of the queue before its command started (its starter, pid {}, has left{})",
+                cl.pid,
+                if again {
+                    ", an earlier lt's, which read the run as held again: the last word is this one"
+                } else {
+                    ""
+                }
+            )
+        } else {
+            format!(
+                "its starter (pid {}) has not left the queue yet: one of lt 1.1.1 or later never starts the command now, and one of an earlier lt may (`lt queue show {}` says)",
+                cl.pid, e.run.id
+            )
+        };
+        return Ok(if left {
+            Settled::Left {
+                said: words,
+                earlier: again,
+            }
+        } else {
+            Settled::NotYet(words)
+        });
+    }
+}
+
+/// A starting run claimed on another host: refused, as a stop of a running one is.
+fn refuse_another_hosts(e: &Entry, cl: super::drain::Claim) -> Result<super::drain::Claim> {
+    if cl.host != crate::fsutil::hostname() {
+        bail!(
+            "{} is starting on {}: nothing is taken out from this host; cancel it there",
+            e.tag(),
+            cl.host
+        );
+    }
+    Ok(cl)
+}
+
+/// A starting run's starter taken out of the queue it waits in (its waiting ticket, by its
+/// pid, as `lt queue leave --pid` takes one) and waited for until it has left (its process
+/// gone, or its claim set aside where it is of lt 1.1.1 or later): whether it has. The line written first (`line`), under the held runs' lock, is what
+/// makes it leave, at its last word before its command; taking its ticket out makes it leave
+/// now, not when its turn comes. Looked at again until it has left, so a starter that made its
+/// ticket only after the first look is taken out too. Not waited for past a `running` written
+/// after `line` (an earlier lt's starter, whose turn had come), nor past ten seconds and one look
+/// of the queue's (`poll`, a minute at most), the longest a starter takes to see its ticket gone.
+///
+/// **The order of the locks.** This runs with the held runs' lock let go, and takes each
+/// queue's lock alone, briefly (`cmd_leave`). The starter takes the held runs' lock at its last
+/// word holding no queue's lock: its turn is a ticket, not a lock. Neither ever holds one of
+/// the two while it waits for the other, so neither can wait on the other.
+fn take_out_starting(
+    c: &Config,
+    state: &Path,
+    n: u64,
+    cl: &super::drain::Claim,
+    line: &str,
+) -> bool {
+    let poll = c.queue.default.poll.clamp(0.0, 60.0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(10.0 + poll);
+    let started = || {
+        super::read(state, n).ok().flatten().is_some_and(|now| {
+            now.events
+                .iter()
+                .rev()
+                .take_while(|ev| ev.event != line)
+                .any(|ev| ev.event == "running")
+        })
+    };
+    loop {
+        // Gone: its process ended (a starter exits once it has written what it writes on
+        // leaving, an earlier lt's `left` included); or, a starter of lt 1.1.1 or later, which
+        // writes nothing on leaving that this waits for, its claim set aside: it has left the
+        // queue and may still be running the run's hook, which this does not wait out.
+        let aside = cl.version.is_some()
+            && super::drain::claim_of(state, n).is_none_or(|now| now.pid != cl.pid);
+        if !cl.lives() || aside {
+            return true;
+        }
+        if started() || std::time::Instant::now() > deadline {
+            return false;
+        }
+        let _ = crate::queue::cmd_leave(&c.queue, &crate::queue::Leaving::Pid(cl.pid));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 /// `lt queue cancel N --running`: a held run that is going stopped, as a stop of `lt run` stops
@@ -726,19 +899,19 @@ pub fn cmd_cancel(
 fn cancel_running(c: &Config, id: &str, by: Option<&str>) -> Result<i32> {
     let clock = c.clock()?;
     let state = crate::state::ensure(&c.root)?;
-    let (e, claim) = {
+    let (e, claim) = 'locked: {
         let _lock = super::lock(&state)?;
         let e = entry(c, id)?;
         if e.state.left_alone() {
             bail!("{} is {}", e.tag(), e.state.alone_words());
         }
         let claim = super::drain::claim_of(&state, e.run.id);
-        if e.state == State::Held && claim.is_some() {
-            bail!(
-                "{} is starting: once it runs, `lt queue cancel {} --running` stops it",
-                e.tag(),
-                e.run.id
-            );
+        // Starting: claimed, its command not begun.
+        if e.state == State::Held
+            && let Some(cl) = claim
+        {
+            let stopped = stop_starting(&state, &e, cl, by, clock.epoch())?;
+            break 'locked (e, Err(stopped));
         }
         if e.state != State::Running {
             bail!(
@@ -776,19 +949,20 @@ fn cancel_running(c: &Config, id: &str, by: Option<&str>) -> Result<i32> {
         // signalled.
         let now = entry(c, id)?;
         if now.state == State::Ended {
-            let exit = super::attempt_lines(&now.events, k)
-                .iter()
-                .rev()
-                .find(|ev| ev.event == "ended")
-                .and_then(|ev| ev.more.get("exit"))
-                .map_or_else(|| "unknown".to_string(), ToString::to_string);
             println!(
-                "{} had ended by itself (exit {exit}) before it was stopped: nothing was signalled",
-                e.tag()
+                "{} had ended by itself (exit {}) before it was stopped: nothing was signalled",
+                e.tag(),
+                exit_words(&now, k)
             );
             return Ok(0);
         }
-        (e, claim)
+        (e, Ok(claim))
+    };
+    let claim = match claim {
+        Ok(cl) => cl,
+        Err((cl, hook_here)) => {
+            return said_stopped_starting(c, &state, &e, cl, by, hook_here);
+        }
     };
     // Its starter gone, nothing will write its end: this stop runs its hook once it is stopped.
     let starter_gone = !claim.lives();
@@ -825,6 +999,111 @@ fn cancel_running(c: &Config, id: &str, by: Option<&str>) -> Result<i32> {
         super::hook::on_end(c, &state, &e, k, &end);
     }
     Ok(0)
+}
+
+/// An ended attempt's exit, in words.
+fn exit_words(e: &Entry, k: Option<u64>) -> String {
+    super::attempt_lines(&e.events, k)
+        .iter()
+        .rev()
+        .find(|ev| ev.event == "ended")
+        .and_then(|ev| ev.more.get("exit"))
+        .map_or_else(|| "unknown".to_string(), ToString::to_string)
+}
+
+/// `lt queue cancel N --running` of a starting run (claimed, its command not begun), under the
+/// held runs' lock: its attempt `stopped` before its command, with who asked, and where its
+/// starter is gone, its claim set aside here. Over as a stopped run is: `retry` holds it again.
+fn stop_starting(
+    state: &Path,
+    e: &Entry,
+    cl: super::drain::Claim,
+    by: Option<&str>,
+    now: f64,
+) -> Result<(super::drain::Claim, bool)> {
+    let cl = refuse_another_hosts(e, cl)?;
+    let mut more = serde_json::Map::new();
+    if let Some(k) = cl.attempt {
+        more.insert("attempt".into(), k.into());
+    }
+    super::event_with(state, e.run.id, "stopped", now, by, more)?;
+    // Who runs its hook is decided here, under the lock, once: whoever sets its claim aside.
+    // The starter gone, the stop does; else the starter does as it leaves, and where it dies
+    // first, the next drain of its window or `retry` does (`drain::hook_if_missed`).
+    let gone = !cl.lives();
+    if gone {
+        super::drain::claim_aside_under_lock(state, e.run.id)?;
+    }
+    Ok((cl, gone))
+}
+
+/// A starting run's stop, the held runs' lock let go: its starter taken out of the queue
+/// (`settle`), or, where it was gone under the lock (`hook_here`), the hook run here, as a stop
+/// of a run whose starter is gone runs it. A starter of lt 1.1.1 or later leaves at its last
+/// word and runs the run's hook itself; one of an earlier lt runs none, so where it left (its
+/// `left` written, and the stop written again after it) the hook is run here, once. Where such a
+/// starter started the command all the same, the run is stopped as a running run is: never said
+/// to leave before its command starts.
+fn said_stopped_starting(
+    c: &Config,
+    state: &Path,
+    e: &Entry,
+    cl: super::drain::Claim,
+    by: Option<&str>,
+    hook_here: bool,
+) -> Result<i32> {
+    let _ = super::drain::test_point("stop-decided");
+    let who = by.map_or_else(String::new, |b| format!(" by {}", words(c, b)));
+    let end = super::hook::End {
+        state: "stopped",
+        exit: None,
+    };
+    if hook_here {
+        println!(
+            "{} stopped{who} before its command started: its starter (pid {}) was gone",
+            e.tag(),
+            cl.pid
+        );
+        if let Ok(now) = entry(c, &e.run.id.to_string()) {
+            super::hook::on_end(c, state, &now, cl.attempt, &end);
+        }
+        return Ok(0);
+    }
+    let k = cl.attempt;
+    match settle(c, state, e, cl, "stopped", by)? {
+        Settled::Left { said, earlier } => {
+            println!(
+                "{} stopped{who} before its command started: {said}",
+                e.tag()
+            );
+            if earlier && let Ok(now) = entry(c, &e.run.id.to_string()) {
+                super::hook::on_end(c, state, &now, k, &end);
+            }
+            Ok(0)
+        }
+        Settled::NotYet(said) => {
+            println!(
+                "{} stopped{who} before its command started: {said}",
+                e.tag()
+            );
+            Ok(0)
+        }
+        Settled::Started(now) if now.state == State::Running => {
+            eprintln!(
+                "lt: {} started before it could be taken out (its starter is an earlier lt's, which does not read such a stop): stopped as a running run is",
+                e.tag()
+            );
+            cancel_running(c, &e.run.id.to_string(), by)
+        }
+        Settled::Started(now) => {
+            println!(
+                "{} started before it could be taken out, and had ended by itself (exit {}) before it was stopped: nothing was signalled",
+                e.tag(),
+                exit_words(&now, super::current_attempt(&now.events))
+            );
+            Ok(0)
+        }
+    }
 }
 
 /// `lt queue held --remove-half N`: a half-written run's directory (no `run.json`) older than
@@ -964,13 +1243,20 @@ fn stop_going(claim: &super::drain::Claim, group: Option<(i64, Option<u64>)>, gr
 /// with no `ended` of the attempt written there. The other host, where the claim is another's.
 fn last_attempt_over(e: &Entry, claim: Option<&super::drain::Claim>) -> Result<Option<String>> {
     let here = crate::fsutil::hostname();
-    let ended = super::current_ended(&e.events);
+    // Over by the claim's own attempt: its `ended`. An attempt stopped before its command has no
+    // `running`, so the latest start's `ended` is an earlier attempt's.
+    let ended = |cl: &super::drain::Claim| match cl.attempt {
+        Some(k) => super::attempt_lines(&e.events, Some(k))
+            .iter()
+            .any(|ev| ev.event == "ended"),
+        None => super::current_ended(&e.events),
+    };
     let not_over = if e.state == State::Stopped {
         "is still stopping"
     } else {
         "is not over"
     };
-    if let Some(cl) = claim.filter(|cl| cl.holds() && !ended) {
+    if let Some(cl) = claim.filter(|cl| cl.holds() && !ended(cl)) {
         if cl.host != here {
             bail!(
                 "{} was started on {}, and its starter there has not written its end: retry it once it has (a process of that host cannot be judged from here)",
@@ -1017,7 +1303,7 @@ pub fn cmd_retry(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
     let n = super::id_of(id)?;
     let clock = c.clock()?;
     let state = crate::state::ensure(&c.root)?;
-    let _lock = super::lock(&state)?;
+    let lock = super::lock(&state)?;
     let e = entry(c, id)?;
     match &e.state {
         State::Ended | State::Stopped => {}
@@ -1061,16 +1347,30 @@ pub fn cmd_retry(c: &Config, id: &str, by: Option<&str>) -> Result<()> {
         );
     }
     super::hold_under(&state, super::config_here().as_deref())?;
+    // The attempt it closes: its claim's, else its outcome's (an attempt stopped as it waited
+    // its turn wrote no `running`), else its latest start's.
     let k = claim
         .as_ref()
         .and_then(|cl| cl.attempt)
+        .or_else(|| super::marks::outcome_attempt(&e.events))
         .or_else(|| super::current_attempt(&e.events));
+    // A stop before the command whose starter died before it ran the hook: its claim set aside
+    // here, and the hook run once the lock is let go. Not before the refusals: a retry refused
+    // writes nothing and runs nothing.
+    let missed = super::drain::missed_under_lock(&state, n)?;
     super::drain::claim_aside_under_lock(&state, n)?;
     let mut more = serde_json::Map::new();
     if let Some(k) = k {
         more.insert("attempt".into(), k.into());
     }
     super::event_with(&state, n, "retried", clock.epoch(), by, more)?;
+    drop(lock);
+    super::drain::stop_hook(
+        c,
+        &state,
+        missed.as_ref().map(|m| &m.0),
+        missed.as_ref().and_then(|m| m.1),
+    );
     if let Some(h) = elsewhere {
         eprintln!(
             "lt: {} was started on {h}: retried on its `ended` alone; whether processes it started still live there cannot be seen from here",
