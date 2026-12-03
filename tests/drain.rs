@@ -1040,6 +1040,34 @@ fn a_held_run_that_leaves_the_queue_unrun_stays_held() {
     assert!(trace(&p).contains(&"one ended".to_string()));
 }
 
+/// A window's plan names the class a held run's start will wait in, found as the start finds
+/// it: from the run's own group (else the configuration's), never the reader's
+/// `LINEAR_TIME_GROUP`. A reader in an exempt group is told the run's class, which is the class
+/// its start line then keeps.
+#[test]
+fn the_plans_class_is_the_one_the_start_waits_in() {
+    let p = project(&format!(
+        "{NIGHT}[queue.classes.heavy]\nkinds = [\"ci\"]\nat_once = 1\n[queue.groups.free]\nexempt = true\n"
+    ));
+    hold(&p, "x", &traced("x"));
+    let v = json_at(
+        &p,
+        common::NOW,
+        &["queue", "held"],
+        &[("LINEAR_TIME_GROUP", "free")],
+    );
+    let row = &v["plans"][0]["rows"][0];
+    assert_eq!(row["class"], "heavy", "{v}");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let run = p
+        .lines("runs")
+        .into_iter()
+        .find(|l| l["held"] == 1)
+        .expect("#1's run line");
+    assert_eq!(run["class"], row["class"], "{run}");
+}
+
 /// A drain that reaches `until` with runs left writes each its `left` (`why: "until"`) once,
 /// as a drain called between openings does.
 #[test]

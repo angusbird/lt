@@ -138,7 +138,14 @@ configuration's record refuses), the command is neither run nor held: it exits 2
 
 `lt queue held` prints each window's plan: its held runs in the order they were held, `at_once`
 at a time, each with its estimate and when it would start and end if the window opens on time
-(from now, where it is open already). Under them, the whole, and warnings:
+(from now, where it is open already). Where the queue has classes, each line ends with the
+class its start would wait in, found as a drain's start finds it: the class it named (a run its
+class deferred), else the first whose `kinds`, `calls` or `when` match it (with the estimate its
+start will have), else `default`; or why it would not wait (its group exempt, say). Its group is
+the run's own, else the configuration's `[queue] group`, never your `LINEAR_TIME_GROUP`, which
+its start does not have. `--json` gives each row's `class` and `class_why`, only where the queue
+has classes. A plan read under another configuration than the runs were held under says so:
+their starts read that one. Under them, the whole, and warnings:
 
 - a run that would start after `until` (it would be left for the next opening);
 - the runs ending after `end_by`, at their estimates or only at the slow end of their ranges;
@@ -147,6 +154,13 @@ at a time, each with its estimate and when it would start and end if the window 
 - a run whose estimate is drawn from **a wider family**, not from runs of its own kind. Its
   line says so (``from the wider family `cargo`, not this kind's own``), and the warning counts
   it, since a new kind of run can take far longer than its family;
+- a run that names a class (one its class deferred) that is no longer set: it would queue as a
+  class of its own, one at a time;
+- a run that would wait in the class `default` while the queue has other classes (none of them
+  named `default`): no class's
+  `kinds`, `calls` or `when` matches it, so it takes no class's limits and waits by the queue's
+  order alone ([the queue](README.md)), not with others of its sort. Add its kind or
+  call to a class where it should wait with others of its sort;
 - two windows that overlap and both hold runs: **each window is planned on its own,** as if it
   had the machine alone, so the times of each are as if the other were not there.
 

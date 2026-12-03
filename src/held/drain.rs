@@ -446,15 +446,31 @@ fn ended_hook(c: &Config, state: &Path, e: &Entry, attempt: Option<u64>, code: i
 fn starter_timer(
     conf: Config,
     run: &super::Held,
-    mut ask: crate::queue::Ask,
+    ask: crate::queue::Ask,
 ) -> Result<crate::timer::Timer> {
+    let ask = start_ask(run, ask, &conf.queue);
     let mut t = crate::timer::Timer::new(conf)?;
-    if let Some(k) = &run.class {
-        ask.sel = Some(crate::queue::Sel::Class(k.clone()));
-    }
     t.queue_ask = ask;
     t.defer.off = Some(crate::queue::OFF_HELD);
     Ok(t)
+}
+
+/// What a held run's start asks of the queue, over its starter's own ask (a drain's `--queue`):
+/// the class it named, where it named one, and its own group, else the configuration's
+/// `[queue] group`; never a reader's `LINEAR_TIME_GROUP`, which its start does not have. The one
+/// ask the start and its window's plan (`commands::placed`) both make.
+pub(super) fn start_ask(
+    run: &super::Held,
+    mut ask: crate::queue::Ask,
+    queues: &crate::queue::Queues,
+) -> crate::queue::Ask {
+    if let Some(k) = &run.class {
+        ask.sel = Some(crate::queue::Sel::Class(k.clone()));
+    }
+    if ask.group.is_none() {
+        ask.group = run.group.clone().or_else(|| queues.default.group.clone());
+    }
+    ask
 }
 
 /// A held run's kind as the record's lines name it: its kind, else its command's call, as a

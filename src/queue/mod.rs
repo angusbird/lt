@@ -57,7 +57,7 @@ pub use tickets::{dir_of, free_bytes, load_a_core, real_now, tickets};
 use tickets::{machine, ticket_path, write_ticket};
 pub use turn::{
     DEFERRED, GAVE_UP, Outcome, Prep, Prepared, Request, TAKEN_OUT, Turn, Would, describe,
-    expected_start, expected_start_of, prepare, turn, turn_prepared, would,
+    expected_start, expected_start_of, prepare, prepare_in, turn, turn_prepared, would,
 };
 
 /// What happens when a waiter has waited `max_wait`.

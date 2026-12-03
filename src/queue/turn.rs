@@ -121,17 +121,28 @@ pub enum Prep {
 }
 
 /// The queue, class, group, priority and ticket of a run, as `turn` would make them.
+pub fn prepare(qs: &Queues, clock: &Clock, req: &Request) -> Prep {
+    let group = group_and_source(qs, req.ask.group.as_deref());
+    prepare_in(qs, clock, req, group)
+}
+
+/// As `prepare`, for a run whose group is known, or that has none: what this process's
+/// environment names is not asked.
 #[expect(
     clippy::too_many_lines,
     reason = "one step a part of a ticket (queue, class, group, tier, priority), each from the flag over the shim over the group"
 )]
-pub fn prepare(qs: &Queues, clock: &Clock, req: &Request) -> Prep {
+pub fn prepare_in(
+    qs: &Queues,
+    clock: &Clock,
+    req: &Request,
+    found: Option<(String, GroupFrom)>,
+) -> Prep {
     let quiet = |why: &str| Prep::NotQueued {
         said: None,
         why: why.to_string(),
     };
     // The group's keys under the run's own (the flag's over the shim's), and its queue.
-    let found = group_and_source(qs, req.ask.group.as_deref());
     let group_from = found.as_ref().map(|(_, f)| *f);
     let gname = found.map(|(g, _)| g);
     let group = gname.as_ref().and_then(|g| qs.default.groups.get(g));

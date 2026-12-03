@@ -67,11 +67,106 @@ fn plan_of(c: &Config, w: &Window, clock: &Clock, held: &[Entry]) -> Result<Plan
         })
         .collect();
     let mut t = Timer::new(c.clone())?;
-    Ok(plan(w, opening, now, &shown, clock, |r| {
+    let mut p = plan(w, opening, now, &shown, clock, |r| {
         // A run with no kind is estimated from its command, as `lt run -- CMD` is.
         let command = r.kind.is_none().then_some(r.argv.as_slice());
         t.estimate_best(r.kind.as_deref(), r.units, command, false)
-    }))
+    });
+    placed(c, clock, &mut t, &mut p, &shown);
+    Ok(p)
+}
+
+/// Each row's class, where the queue has classes: the one its start would wait in, found as a
+/// drain's start finds it (the class it named when held, else whatever its kind, call or
+/// estimate matches, else `default`), with the rule that gives it, or why it would not wait.
+/// A run in `default` there is warned of: it takes no class's limits, and waits by the queue's
+/// order alone.
+fn placed(c: &Config, clock: &Clock, timer: &mut Timer, made: &mut Plan, held: &[Entry]) {
+    let queues = &c.queue;
+    if queues.default.classes.is_empty() && queues.named.values().all(|n| n.classes.is_empty()) {
+        return;
+    }
+    let (mut defaults, mut gone) = (vec![], vec![]);
+    for r in &mut made.rows {
+        let Some(entry) = held.iter().find(|e| e.run.id == r.id) else {
+            continue;
+        };
+        let run = &entry.run;
+        let (call, _) = timer.signature(&run.argv);
+        let label = run.kind.clone().unwrap_or_else(|| call.clone());
+        // As a drain's start asks (`lt run --queue --held-run N`), by the one ask both make.
+        let ask = super::drain::start_ask(
+            run,
+            crate::queue::Ask {
+                sel: Some(crate::queue::Sel::Match),
+                ..crate::queue::Ask::default()
+            },
+            queues,
+        );
+        // The estimate its start will queue with (`Timer::plan`), which a class's `when` reads.
+        let expected = timer
+            .estimate(run.kind.as_deref(), run.units, Some(run.argv.as_slice()))
+            .map(|e| e.minutes);
+        let req = crate::queue::Request {
+            ask,
+            kind: run.kind.as_deref(),
+            label: &label,
+            call: &call,
+            expected,
+            gate_only: true,
+            fit: Err(String::new()),
+        };
+        // Its group is settled by that ask, none included: the reader's is never asked.
+        let group = req
+            .ask
+            .group
+            .clone()
+            .map(|g| (g, crate::queue::GroupFrom::Asked));
+        match crate::queue::prepare_in(queues, clock, &req, group) {
+            crate::queue::Prep::Queued(prep) => {
+                // `default` by no class matching, where other classes are set and none of
+                // them is itself named `default` (whose limits it would then take).
+                if prep.rule.key == "default"
+                    && !prep.conf.classes.is_empty()
+                    && !prep.conf.classes.contains_key("default")
+                {
+                    defaults.push(entry.tag());
+                }
+                if let Some(k) = run
+                    .class
+                    .as_ref()
+                    .filter(|k| !prep.conf.classes.contains_key(*k))
+                {
+                    gone.push(format!(
+                        "{} names the class {k}, which is no longer set: it would queue as a class of its own, one at a time",
+                        entry.tag()
+                    ));
+                }
+                r.class = Some(prep.class.clone());
+                r.class_why = Some(prep.rule.words.clone());
+            }
+            crate::queue::Prep::NotQueued { why, .. } => r.class_why = Some(why),
+        }
+    }
+    made.warnings.extend(gone);
+    if let Some(under) = super::held_under(&c.state_dir)
+        && under != super::config_here()
+    {
+        made.warnings.push(format!(
+            "these runs were held under {}; this plan reads {}: the classes named are this configuration's, and their starts read the other",
+            under.as_deref().map_or_else(|| "no LINEAR_TIME_CONFIG".to_string(), |f| format!("LINEAR_TIME_CONFIG={f}")),
+            super::config_here().map_or_else(|| "none".to_string(), |f| format!("LINEAR_TIME_CONFIG={f}"))
+        ));
+    }
+    if !defaults.is_empty() {
+        made.warnings.push(format!(
+            "{} would wait in the class default: no class's kinds, calls or when match {}, so {} no class's limits and {} by the queue's order alone (add its kind to a class's `kinds`, or its call to its `calls`)",
+            defaults.join(", "),
+            if defaults.len() == 1 { "it" } else { "them" },
+            if defaults.len() == 1 { "it takes" } else { "they take" },
+            if defaults.len() == 1 { "waits" } else { "wait" },
+        ));
+    }
 }
 
 /// A held run's free text as lt prints it: redacted as the record's notes are (on disk it is

@@ -32,6 +32,12 @@ pub struct Row {
     /// The family an estimate is borrowed from (`""`: every run), where it is not the kind's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub borrowed: Option<String>,
+    /// The class its start would wait in, where the queue has classes (`default` where none
+    /// matches), and the rule that gives it, or why it would not wait at all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub class_why: Option<String>,
     /// When it would start and end (seconds since the epoch), and end at the slow end.
     pub start: f64,
     pub end: f64,
@@ -113,6 +119,8 @@ pub fn plan(
             runs: est.as_ref().map(|e| e.runs),
             basis: est.as_ref().map(|e| e.basis.clone()),
             borrowed: est.and_then(|e| e.borrowed),
+            class: None,
+            class_why: None,
             start,
             end: free[i],
             end_slow: free_slow[j],
@@ -200,8 +208,13 @@ pub fn lines(p: &Plan, clock: &Clock) -> Vec<String> {
             .as_ref()
             .map(|a| format!(", asked by {a}"))
             .unwrap_or_default();
+        let class = match (&r.class, &r.class_why) {
+            (Some(k), _) => format!("; in the class {k}"),
+            (None, Some(why)) => format!("; not queued: {why}"),
+            (None, None) => String::new(),
+        };
         out.push(format!(
-            "  #{} {} for {:?}{asker}: {}; {} to {}",
+            "  #{} {} for {:?}{asker}: {}; {} to {}{class}",
             r.id,
             r.kind.as_deref().unwrap_or("no kind"),
             r.for_,

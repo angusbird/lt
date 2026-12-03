@@ -167,6 +167,39 @@ mod held {
         assert_eq!(v["plans"][0]["rows"][1]["id"], 2, "{v}");
     }
 
+    /// Where the queue has classes, each run's line says the class its start would wait in
+    /// (a class it named when held, else the one its kind or call matches), and the plan warns
+    /// of a run no class names: it would wait in the class `default`. `--json` gives each row's
+    /// class and why. Without classes, the lines are as before.
+    #[test]
+    fn the_plan_names_each_runs_class_and_warns_of_default() {
+        let p = project(&format!(
+            "{NIGHT}[queue.classes.heavy]\nkinds = [\"ci\"]\nat_once = 1\n[queue.classes.light]\nkinds = [\"lint\"]\n"
+        ));
+        p.ok(&["allow", "--yes"]);
+        p.ok(&["queue", "hold", "--for", "a", "ci", "--", "true"]);
+        p.ok(&["queue", "hold", "--for", "b", "bench", "--", "true"]);
+        let o = p.ok(&["queue", "held"]);
+        let line = |n: &str| {
+            o.lines()
+                .find(|l| l.trim_start().starts_with(n))
+                .unwrap_or_else(|| panic!("{n}: {o}"))
+                .to_string()
+        };
+        assert!(line("#1").ends_with("; in the class heavy"), "{o}");
+        assert!(line("#2").ends_with("; in the class default"), "{o}");
+        assert!(
+            o.contains("warning: #2 would wait in the class default: no class's kinds, calls or when match it"),
+            "{o}"
+        );
+        assert!(!o.contains("warning: #1"), "{o}");
+        let v: serde_json::Value =
+            serde_json::from_str(p.ok(&["queue", "held", "--json"]).trim()).unwrap();
+        assert_eq!(v["plans"][0]["rows"][0]["class"], "heavy", "{v}");
+        assert_eq!(v["plans"][0]["rows"][1]["class"], "default", "{v}");
+        assert!(v["plans"][0]["rows"][0]["class_why"].is_string(), "{v}");
+    }
+
     #[test]
     fn two_at_once_go_side_by_side() {
         let p = project(&format!("{NIGHT}at_once = 2\n"));

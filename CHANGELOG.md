@@ -17,6 +17,10 @@ keeps are what a version number promises.
   headings, rules and code fences' own lines, where it showed its first three lines whatever
   they were: a report that opened with headings showed headings only. `--json`'s
   `report.lines` holds the same lines.
+- A window's plan (`lt queue held`, `lt queue hold`) says, where the queue has classes, the
+  class each held run would wait in when its turn comes (`class` and `class_why` in `--json`),
+  and warns of a run that no class names: it would wait in the class `default`, under no class's
+  limits. `docs/queue/held.md` says so.
 
 ## [1.1.0] - 2026-12-02
 
