@@ -8,11 +8,46 @@ keeps are what a version number promises.
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-03
+
+### What 1.1.1 changes for a script that reads 1.1.0's output
+
+- **`lt queue log N` prints the last attempt's output alone**, and, where there are more, a
+  line on standard error saying which attempt it is; `--all` prints every attempt's, each
+  headed by a line of its own (`--- attempt K, claimed …`), where 1.1.0 printed every attempt's
+  together, unheaded.
+- **Borrowed estimates are marked.** The text of `lt estimate` and `lt run` begins its bracket
+  with `borrowed:` where the estimate is borrowed; `lt queue` adds `(borrowed from …)`, `lt queue
+  mine` and `summary` `(borrowed)`, a window's plan a `borrowed: …` line; `lt stamp` writes one
+  line on standard error for such a placeholder (what it fills is unchanged). `--json` gains
+  `borrowing` (null where the estimate is its own) in `lt estimate`, a plan's rows, `mine`'s and
+  `summary`'s runs and a ticket; `basis` says "runs of the call `…` under other kinds" where it
+  said "runs of the same call"; `--explain --json` gains `explain.rests_on`. A plan's rows keep
+  1.1.0's `borrowed` (the words, a string) and gain `refused`.
+- **A held run's plan may now have no estimate where 1.1.0 gave one:** a run whose estimate
+  would rest on one other call alone, whose line says why (`no estimate: the only runs like it
+  are of one other call, …`). `{{queue start #N}}` and `{{queue end #N}}` for it, and for the
+  runs after it in its window, fail (exit 2) where they gave a time. A run whose class runs it
+  at the background's priority is planned from the background's runs, so its figure may differ.
+- **New words.** A plan's line ends `; in the class C` where the queue has classes (`--json`:
+  `class`, `class_why`), and warns of a run in `default`; `lt queue mine` shows a report's first
+  lines of text, not its headings (`report.lines` the same); `lt queue summary` lists what was
+  taken out as it waited (`taken_out` in `--json`); `lt await '#N'` answers `stopped: #N …` at
+  once for a run stopped before its command; a nested `lt run --queue`, or a nested queueing
+  shim whose `say` is not `none`, writes one line on standard error.
+- **`lt queue cancel N` on a run being started** cancels it (exit 0) where 1.1.0 refused it;
+  it exits 1 where an earlier lt's starter started the command first. `lt queue cancel N
+  --running` exits 0 where 1.1.0 exited 1 ("may still be running") because the group's only
+  process left was its exited, unreaped leader.
+- Kept files: a held run's claim gains `version` and `log_from`; its `running` history line
+  keeps `estimated` and `borrowing`; the checkout's state gains `nested-said`. lt 1.1.0 reads
+  each as before.
+
 ### Changed
 
 - A run asked to queue (`lt run --queue`, or a shim's `queue`) inside another timed run, which
-  never waits its turn there, says so on standard error, once inside that run, where it was
-  silent. It runs as before.
+  never waits its turn there, says so on standard error (a shim only where its `say` is not
+  `none`), once inside that run, where it was silent. It runs as before.
 - `lt queue mine` shows a report's first three lines of text, passing over blank lines,
   headings, rules and code fences' own lines, where it showed its first three lines whatever
   they were: a report that opened with headings showed headings only. `--json`'s
@@ -342,6 +377,7 @@ The first release.
   `lt allow`; `lt config` and `lt config --for` say what is in force and why; `lt doctor`
   says what is wrong and how to mend it.
 
-[Unreleased]: https://github.com/birdbree/lt/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/birdbree/lt/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/birdbree/lt/releases/tag/v1.1.1
 [1.1.0]: https://github.com/birdbree/lt/releases/tag/v1.1.0
 [1.0.0]: https://github.com/birdbree/lt/releases/tag/v1.0.0
