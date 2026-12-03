@@ -65,13 +65,13 @@ loads the model. `lt estimate --explain` says which rung answered and why, which
 the neighbours, and the range.
 
 **A borrowed estimate** is one that does not rest on runs of what was asked, and says so
-wherever it is shown. A kind with no run of its own is answered by its call: by that very call's
+where it is shown, but for `lt config --for`, which names where it came from without the word. A kind with no run of its own is answered by its call: by that very call's
 runs under other kinds (`from: call`), or, where the call has none, by the family of calls that
 share its first words (`from: family`). A call asked about alone is borrowed where a family
 answers it. A new kind of run can take far longer than those it borrows from: a kind given an
 hour from its call's family may take four. `lt estimate` and `lt run` begin the bracket with
-`borrowed:` and say whose own it is not (`(borrowed: from 40 similar calls (`cargo`), none of
-`nightly`'s own)`); `--json` gives `borrowing`, null where the estimate is its own, else
+`borrowed:` and say whose own it is not (``(borrowed: from 40 similar calls (`cargo`), none of
+`nightly`'s own)``); `--json` gives `borrowing`, null where the estimate is its own, else
 `from`, `words`, `runs`, `calls` (how many calls those runs are of) and, where they are all of
 one, `call`; `--explain` names the newest five runs it rests on (`rests_on` in `--json`), with
 their calls, kinds, ends and lengths. The runs it rests on, counts and names are those of the

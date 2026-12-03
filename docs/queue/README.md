@@ -87,9 +87,12 @@ start line, the class it ran in (`class`), its group and tier where it had them 
 `0`. One that ran at `max_wait` with `then = "run"` keeps its class and its wait too. A run
 that never queued keeps none of them.
 
-**On a shim.** Every flag of `lt run` is also a flag of `lt shims add`, and a key of the
+**On a shim.** Each flag of `lt run` that says how it waits (`--queue`, `--no-queue`,
+`--exclusive`, `--max-wait`, `--then`) is also a flag of `lt shims add`, and a key of the
 shim's definition: `queue` (a class's name, `true` for whatever matches, `false` never, or
-`"auto"`), `exclusive`, `max_wait`, `then`, `priority`. One shim or several at once:
+`"auto"`), `exclusive`, `max_wait`, `then`; with `--priority` (`priority`), a shim's alone.
+Whether it runs at the background's priority, and whether its class may hold it for later, are
+`--background` and `--no-defer` ([shims](../shims.md)). One shim or several at once:
 
 ```sh
 lt shims add cargo --only build,test --queue=heavy --max-wait "1 h"

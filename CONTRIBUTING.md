@@ -82,8 +82,9 @@ nothing needs doing about it.
 ## How the source is laid out
 
 `src/lib.rs` lists the modules in the order that teaches the project: the clock and the
-stamps, the timer and its record, the queue and the shims, the issues, the configuration,
-then the command line and the plumbing. A module with parts is a directory with its `mod.rs`
+stamps, the timer and its record with waiting on a run (`awaiting`), runs held for later
+(`held`) with the queue and the shims, the issues, the configuration, then the command line
+and the plumbing. A module with parts is a directory with its `mod.rs`
 (never `x.rs` beside `x/`), each part one subject; each module's `lt doctor` checks are beside
 it, as its `doctor.rs` or a module of its file. The crate is the `lt` binary's: its library is
 there for the binary and its tests, and is no interface of its own. A program that calls it

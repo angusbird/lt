@@ -21,8 +21,8 @@ force, and every key there is. How the files are laid over one another is
 | The trust store | `$XDG_STATE_HOME/linear-time/trust.json`, else `~/.local/state/linear-time/trust.json` | `lt allow`, `lt deny` | never | which files you have allowed, each by its SHA-256 ([trust](trust.md)) |
 
 Two variables stand over the files: `LINEAR_TIME_ZONE` names the zone over every file, and
-`LINEAR_TIME_CONFIG=FILE` names one configuration file to use alone, with no other level read
-([environment](environment.md)).
+`LINEAR_TIME_CONFIG=FILE` names one configuration file to read in place of the project's and
+every directory's (your own file still applies, under it) ([environment](environment.md)).
 
 A file is TOML. Every key is optional, and a key or table `lt` does not know is an error that
 names its file and line, and the known key nearest to it: a misspelt key is never ignored.

@@ -8,7 +8,7 @@ each exit status means.
 | Variable | What it does |
 | --- | --- |
 | `LINEAR_TIME_ZONE` | the zone, over every file |
-| `LINEAR_TIME_CONFIG` | one configuration file, used alone |
+| `LINEAR_TIME_CONFIG` | one configuration file, read in place of the project's and every directory's (your own file still applies) |
 | `LINEAR_TIME_SHIMS=off` | every shim steps aside |
 | `LINEAR_TIME_MACHINE` | the name the record keeps this machine under |
 | `LINEAR_TIME_GROUP` | the [group](queue/README.md) of every run started from here that names none |
@@ -24,7 +24,13 @@ build from); for `lt run`, `lt stamp -- CMD` and the shims, the command's own st
 where it was not found, 128 plus the signal where one ended it); `75` for a run that waited
 its turn as long as `max_wait` allows with `then = "fail"`, and was not run (try again later:
 it is `EX_TEMPFAIL` of `sysexits.h`); `79` for a run taken out of the queue while it waited
-(`lt queue leave`), and not run (`lt`'s own, outside `sysexits.h`'s range). `lt await` has
+(`lt queue leave`), and not run (`lt`'s own, outside `sysexits.h`'s range); `77` for a run its
+class deferred to a window, held for it and not run (`defer`; never to be tried again by its
+caller, the window's drain starts it: [held runs](queue/held.md#deferred-by-its-class)). `lt
+queue cancel` exits `1` where a run being started was started by an earlier lt before it could
+be taken out, and `cancel --running` where something of the run may still be running;
+`lt queue drain` exits `1` where a run it started failed, and `drain --wait` where its own
+program was replaced under it ([held runs](queue/held.md)). `lt await` has
 its own: `0` the run ended (or, with `--status`, the run's own exit), `75` still going past its
 estimate, `124` its `--max` passed, `77` the run will not run, `2` not found
 ([waiting on a run](await.md#its-exit)).

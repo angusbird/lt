@@ -39,6 +39,12 @@ lt shims status                               # what is wrong, if anything
   Node, Python and make are in [`examples/shims/`](../examples/shims) in this repository (not
   installed by `cargo install`): a start, to be edited.
   `lt shims import examples/shims/rust.toml --group rust`.
+- Beside these: `--min-seconds` (a call naming no kind and shorter is not kept), `--disabled`
+  (defined switched off), `--from FILE` (definitions from a file `lt shims export` wrote), and
+  the level a definition is written at (`--user` for every project, `--project`, the default
+  inside one, or `--at DIR`). `lt shims remove` takes definitions out, `lt shims groups` lists
+  each group and whether it is on, and `lt shims uninstall` removes every file lt wrote in the
+  shims' directory. `lt shims add --help` and the others say the rest.
 
 A shim never stands in its program's way. Called outside any project, it runs the real
 program silently. If `lt` fails before the program starts, or is gone, the program runs

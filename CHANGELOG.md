@@ -29,8 +29,9 @@ keeps are what a version number promises.
   that is said. A script that read the whole log reads it with `--all`, which heads each attempt
   with a line of its own.
 - An estimate that does not rest on runs of what was asked is **borrowed**, and says so
-  wherever it is shown. A kind with no run of its own answered by its call's runs under other
-  kinds, or by a family of calls, and a call answered by a family:
+  where it is shown (but for `lt config --for`, which names where it came from). A kind with
+  no run of its own answered by its call's runs under other kinds, or by a family of calls,
+  and a call answered by a family:
   - `lt estimate` and `lt run` begin the bracket with `borrowed:` and say whose own it is not;
     `--json` gains `borrowing` (null where the estimate is its own), and a call answered by its
     own runs under other kinds says so in `basis`, where it said "runs of the same call";
@@ -47,9 +48,15 @@ keeps are what a version number promises.
   used the kind alone where there was one), so the plan, the start and `lt queue mine` give
   one figure. **A held run whose estimate would rest on one other call alone** (its call's
   family holds runs of a single call) has none in the plan, which says why; its start keeps
-  none either. A held run whose class runs it at the background's priority is planned from the
-  background's runs, as it starts. So `{{queue start #N}}` and `{{queue end #N}}` for it, and for the runs after it
-  in its window, now fail where they gave a time.
+  none either. So `{{queue start #N}}` and `{{queue end #N}}` for it, and for the runs after it
+  in its window, now fail where they gave a time. A held run whose class runs it at the
+  background's priority is planned from the background's runs, as it starts.
+- The documentation says what the tool does. `AGENTS.md`, the text to give an agent, is
+  written again to stand alone: runs held for later, a class's `defer` and its exit 77, `lt
+  await` with `#N`, borrowed estimates, and every exit status an agent can meet. The help says
+  more and nothing it does changes: `lt run`'s gives its exit statuses, `lt await`'s names `#N`
+  and gives 77's every reason, `lt stamp`'s lists `{{queue start #N}}` and `{{queue end #N}}`,
+  and `lt queue`'s names held runs, `cancel --running`, and where `--json` changes nothing.
 
 ### Fixed
 

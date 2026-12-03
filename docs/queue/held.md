@@ -297,8 +297,9 @@ whose configuration no longer reads or whose reader does not answer, one changed
 allowed, a window a file not allowed sets. It prints a line as each drain starts; the drains
 print theirs. Its children are reaped as they end. Its log, where a login item sends it
 (`drain-wait.log` in your state), is cut to its last 256 KiB in place once past 1 MiB. Where
-the runs were held with `LINEAR_TIME_CONFIG` naming a file, that file is used alone, as at any
-use: the checkout's windows are that file's.
+the runs were held with `LINEAR_TIME_CONFIG` naming a file, that file is read in place of the
+project's and every directory's, as at any use (your own file still applies): the checkout's
+windows are that file's and yours.
 
 **`lt queue drain --print-unit launchd|systemd`** prints a unit that keeps `--wait --stand-by`
 going for you (reading no configuration either): launchd's agent (`RunAtLoad`; `KeepAlive` on a failure) or systemd's user service
@@ -475,9 +476,10 @@ its `running` line; a run started by an earlier lt has none, and `mine` says so.
 
 In your own state for the checkout, never in the project ([what lt keeps](../kept.md)):
 `held/N/run.json`, what the run is, written once; `held/N/events.jsonl`, one line each time
-its state changes; `held/N/claim.json`, who started it, and `held/N/claims/`, the claims of
-starts that did not reach the command; `held/N/log`, its output as a drain kept it;
-its report and its marks, `report.md` and `marks.jsonl` in its directory; and
+its state changes; `held/N/claim.json`, who started it, and `held/N/claims/`, each attempt's claim,
+set aside once that attempt is over; `held/N/log`, its output as a drain kept it;
+its notes, its report and its marks, `notes.md`, `report.md` and `marks.jsonl` in its
+directory, and what its hook and its keeper said, `hook.log` and `keeper.log`; and
 `held/config.json`, the configuration they were held under. A held run of
 another checkout, or of another clone of the same repository, is never seen.
 

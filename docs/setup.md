@@ -65,6 +65,16 @@ Then, as you need them:
 
    then `lt allow` again (a repository to post to is one of the things that waits for it),
    and `lt issue sync`.
-4. **Tell your agent.** Paste [`AGENTS.md`](../AGENTS.md) into its standing instructions (an
+4. **Let heavy runs wait their turn**, where several agents share a machine: `[queue] enabled
+   = true`, a class for what is heavy (`[queue.classes.heavy] kinds = ["ci"]`, `at_once = 1`),
+   and a group for each agent (`LINEAR_TIME_GROUP` in its environment), whose tiers give its
+   runs' priority ([the queue](queue/README.md)).
+5. **Hold runs for later**, where some can wait for the night: a window
+   (`[queue.windows.night] from = "00:05"`, `until`, `end_by`), then `lt queue hold` puts a run
+   there, and `lt queue drain --print-unit launchd` (or `systemd`) prints the unit that starts
+   each window's runs as it opens; save and load it as it says. Give each agent an asker
+   (`LINEAR_TIME_ASKER`), by which it finds what came of the runs it held
+   ([held runs](queue/held.md)).
+6. **Tell your agent.** Paste [`AGENTS.md`](../AGENTS.md) into its standing instructions (an
    `AGENTS.md` or whatever file your agent reads), with the shims' `PATH` line if you
-   made shims.
+   made shims, and its group and asker if you gave it them.

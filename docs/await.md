@@ -35,7 +35,8 @@ started through `lt` by any session, shim or project of yours is found the same 
   cancelled, left for good or set aside will not run: 77. A run stopped while it ran (`lt queue
   cancel N --running`) is going until its attempt is over, as `lt queue retry` judges it (its
   starter's end written, or its starter and its command's group gone), then said stopped: `0`
-  (`1` under `--status`).
+  (`1` under `--status`). One stopped while it was being started, before its command, is
+  answered at once, the same way (`stopped: #3 ci (by ana)`).
 - **`--window W`**, in place of a run: `--until started` wakes when the window opens (at once
   where it is open, or one of its runs is going); `ended` when nothing of it is held or going,
   or, with 77, when the opening it was seen open in has passed its `until` with runs of it
@@ -106,7 +107,7 @@ not found: no run "ci" going or waiting here; its last here, 3cd55dd297c8, ended
 
 | Exit | Why it woke |
 | --- | --- |
-| `0` | the run ended, whatever its own exit (in the line and the JSON); or it started, under `--until started`; or it was lost |
+| `0` | the run ended, whatever its own exit (in the line and the JSON); or it started, under `--until started`; or it was lost; or, held, it was stopped |
 | `75` | the estimate (and `--past`) passed and it is still going, or still waiting its turn |
 | `124` | `--max` passed |
 | `77` | it will not run: it left the queue unrun (`lt queue leave`, or `max_wait` with `then = "fail"`), its class deferred it to a window (named by its id, kind or as the last), or, held, it was cancelled, left for good or set aside; or a window's opening closed with its runs still held, unrun |

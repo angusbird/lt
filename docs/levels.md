@@ -26,8 +26,8 @@ Configuration is read from several files, each laid over the ones before it, key
 A key at a nearer level replaces the same key farther out; a table is merged key by key; a
 list is replaced whole. A relative path is read from the directory of the file that set it.
 Every key has one type: a file that gives a key another type (a table where a number
-belongs) is an error, found before any file is combined with another. `LINEAR_TIME_CONFIG=FILE` names one file to
-use alone.
+belongs) is an error, found before any file is combined with another. `LINEAR_TIME_CONFIG=FILE`
+names one file to read in place of the project's and every directory's; your own still applies.
 
 The search for a project stops at a repository's top (a directory holding `.git`): a
 repository nested in another, a submodule or a checkout inside a larger project, finds no

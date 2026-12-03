@@ -45,20 +45,22 @@ cargo install --path .
 ```
 
 This installs two programs that are the same: `lt`, and `linear-time` for a machine where
-`lt` is already taken. `lt --version` lists the features built in. The repository is named
+`lt` is already taken. `lt --version` lists which of the features `issues`, `github` and
+`sql` it was built with. The repository is named
 for the command; the crate is `linear-time`, since `lt` on crates.io is another crate (a
 client of an issue tracker), and if you have that one installed you have an `lt` already. Each
 release's page also has the two programs built for Linux and macOS.
 
-**Smaller builds.** By default everything is built. The `sql` feature brings the SQL engine
-(DataFusion, for `lt issue sql`) and is most of a full build's time and size. To install
-without it:
+**Smaller builds.** By default everything is built: the features `issues` (the issues' copy,
+with the files tracker), `github`, `sql` and `held` (runs held for later, and a class's
+`defer`). The `sql` feature brings the SQL engine (DataFusion, for `lt issue sql`) and is most
+of a full build's time and size. To install without it:
 
 ```sh
-# the timer, stamps and the issues' copy, with GitHub
-cargo install linear-time --no-default-features --features github
-# the timer, stamps and the issues' copy, with the files tracker alone
-cargo install linear-time --no-default-features --features issues
+# the timer, stamps, held runs and the issues' copy, with GitHub
+cargo install linear-time --no-default-features --features github,held
+# the timer, stamps, held runs and the issues' copy, with the files tracker alone
+cargo install linear-time --no-default-features --features issues,held
 # the timer and stamps alone
 cargo install linear-time --no-default-features
 ```
@@ -90,7 +92,7 @@ agent) is [Set up a project](https://github.com/birdbree/lt/blob/v1.1.0/docs/set
 | --- | --- | --- |
 | `now` | `lt now time` | The time now in the project's zone: `date`, `time`, `datetime` (the default) or `iso`. |
 | `run` | `lt run test -- cargo test` | Says how long it should take, runs the command, keeps how long it took. Its exit status is the command's. `--queue` waits its turn; see [the queue](https://github.com/birdbree/lt/blob/v1.1.0/docs/queue/README.md). |
-| `queue` | `lt queue` | What is running and waiting in each queue; `wait` blocks until a class could start, `leave` takes your tickets out; `hold` keeps a run for a window later, `held` shows what is held with its plan, `show` and `cancel` one held run. |
+| `queue` | `lt queue` | What is running and waiting in each queue; `wait` blocks until a class could start, `leave` takes your tickets out. Runs held for later ([held runs](https://github.com/birdbree/lt/blob/v1.1.0/docs/queue/held.md)): `hold` keeps a run for a window, `held` shows what is held with its plan, `drain` starts a window's runs; `show`, `cancel`, `retry`, `notes` and `log` one held run; `report`, `mine`, `ack` and `summary` hand its results over. |
 | `await` | `lt await ci` | Sleeps until a run ends, reaches its estimate (`--until`), or starts, and says why it woke, in a line and by its exit; see [waiting on a run](https://github.com/birdbree/lt/blob/v1.1.0/docs/await.md). |
 | `estimate` | `lt estimate test` | How long a run of `test` will take, and when it would end if started now. `-- <command>` estimates a call by its words; `--explain` says how the answer was made; `--json` and `--bare` are for scripts. |
 | `stats` | `lt stats` | Each kind's runs: how many, the median time, the shortest and longest, how far the estimates were off. |
@@ -103,6 +105,7 @@ agent) is [Set up a project](https://github.com/birdbree/lt/blob/v1.1.0/docs/set
 | `issue` | `lt issue view 12` | Issues and pull requests from the copy; see [issues](https://github.com/birdbree/lt/blob/v1.1.0/docs/issues/README.md). |
 | `shims` | `lt shims list` | Programs timed at every call; see [shims](https://github.com/birdbree/lt/blob/v1.1.0/docs/shims.md). |
 | `init` | `lt init` | Writes `linear-time.toml` here. |
+| `state` | `lt state list` | Your own state for each checkout (its copies, shims, runs in flight and held runs), kept outside the project: `path`, `list`, `adopt` one left by a checkout moved, `remove`. |
 | `config` | `lt config --origin` | The configuration in force, and where each key came from; `lt config files` lists the files it was read from; `lt config --for -- CMD` says what would govern that command (see [`lt config --for`](https://github.com/birdbree/lt/blob/v1.1.0/docs/config-for.md)). |
 | `doctor` | `lt doctor` | Looks at everything `lt` depends on and says what is wrong and how to mend it; see [`lt doctor`](https://github.com/birdbree/lt/blob/v1.1.0/docs/doctor.md). |
 | `allow` | `lt allow` | Trusts a project's or a directory's `linear-time.toml` in full; see [trust](https://github.com/birdbree/lt/blob/v1.1.0/docs/trust.md). |
@@ -130,6 +133,7 @@ kept, so `ls` and `git status` through a shim leave no trace. A named kind is al
 | Every placeholder, its forms and how it fails | [placeholders](https://github.com/birdbree/lt/blob/v1.1.0/docs/placeholders.md) |
 | How an estimate is made, and how far to trust it | [estimates](https://github.com/birdbree/lt/blob/v1.1.0/docs/estimates.md) |
 | Shims: programs timed at every call | [shims](https://github.com/birdbree/lt/blob/v1.1.0/docs/shims.md) |
+| Runs held for later: windows, the plan, drains, handing results over | [held runs](https://github.com/birdbree/lt/blob/v1.1.0/docs/queue/held.md) |
 | Runs that wait their turn: classes, groups and tiers, `auto` | [the queue](https://github.com/birdbree/lt/blob/v1.1.0/docs/queue/README.md) |
 | Issues and pull requests: the copy, the tracker, writes that wait, the archive, SQL | [issues](https://github.com/birdbree/lt/blob/v1.1.0/docs/issues/README.md) |
 | What would govern a command: `lt config --for` | [config --for](https://github.com/birdbree/lt/blob/v1.1.0/docs/config-for.md) |

@@ -62,7 +62,8 @@ required-features = ["issues"]
 # build with it); without `github`, GitHub's adapter; without `issues` too, lt is the timer
 # and the stamps alone; without `held`, no run is held for later.
 default = ["issues", "github", "sql", "held"]
-# Runs held for later and started inside a window: `lt queue hold`, `held`, `show`, `cancel`.
+# Runs held for later and started inside a window, every `lt queue` command on them, and a
+# class's `defer`.
 # No dependency of its own.
 held = []
 # The cache over any tracker: `lt issue`, the model, and the `files` adapter. Its one

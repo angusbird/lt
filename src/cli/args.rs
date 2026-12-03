@@ -99,6 +99,8 @@ Placeholders (spaces inside the braces are optional; K is a kind, as given to `l
   {{due K}}                      when the run of K going now should end
   {{queue start K}}              when a run of K queued now would be expected to start
   {{queue end K}}                ... and to end, behind what runs and waits
+  {{queue start #N}}             when the run held for later as #N would start, if its window opens on time
+  {{queue end #N}}               ... and end
   {{commit}} {{commit REV}}      a commit's time (HEAD where not given)
   {{file PATH}}                  a file's modification time (relative to the stamped file)
 
@@ -110,6 +112,12 @@ A file is filled in place, so `\{{now}}` in it becomes `{{now}}`: stamp a file o
 
 Exit status: 0 filled; 2 a placeholder not filled (or, with --check, one left); with a command, the command's own (127 where it is not found).";
 
+const RUN_HELP: &str = "Run a command, timed: say how long it should take, run it, keep how long it took.
+
+Where --queue or the configuration asks, it waits its turn first; inside another timed run it never waits, since it could wait on the run it is inside (where --queue asked, it says so once). Outside a window that its class's `defer` names, it is held for that window in place of running, and says its number.
+
+Exit status: the command's own (127 where it is not found, 128 plus the signal where one ended it); 75 its wait ran out (--max-wait, `[queue] max_wait`) under `then = fail`, and it was not run; 79 it was taken out of the queue as it waited (`lt queue leave`), and not run; 77 its class deferred it to a window, held for it and not run (the window's drain starts it); 2 lt's own error.";
+
 /// When `lt await` wakes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum AwaitUntil {
@@ -120,11 +128,11 @@ pub enum AwaitUntil {
 
 const AWAIT_HELP: &str = "Sleep until a run ends, reaches its estimate, or starts, and say why it woke: one line (one a run with --all), or --json.
 
-A run is named by its id (any unique beginning of at least 4 characters; `lt run`'s first line ends `(run ID)`, and `lt queue` shows it), by a kind (the run of that kind going or waiting in this checkout, the latest if several), or by nothing (the last run started or queued here, whatever its state). A run of another checkout of yours is found by its id alone.
+A run is named by its id (any unique beginning of at least 4 characters; `lt run`'s first line ends `(run ID)`, and `lt queue` shows it), by a kind (the run of that kind going or waiting in this checkout, the latest if several), as `#N` (the run held for later as #N, through its window), or by nothing (the last run started or queued here, whatever its state). A run of another checkout of yours is found by its id alone.
 
 It starts nothing, stops nothing and writes nothing: it reads what lt keeps of runs going, waiting and ended.
 
-Exit status: 0 the run ended (or was lost: its lt gone with no end kept); with --status, the run's own exit (1 where lost); 75 the estimate (and --past) passed and it is still going; 124 --max passed; 77 it will not run (it left the queue unrun); 2 not found, or words that cannot be read.";
+Exit status: 0 the run ended (or was lost: its lt gone with no end kept; or, held, was stopped); with --status, the run's own exit (1 where lost or stopped); 75 the estimate (and --past) passed and it is still going; 124 --max passed; 77 it will not run (it left the queue unrun, its class deferred it to a window, or, held, it was cancelled or left for good; with --window, the opening closed with runs still held); 2 not found, or words that cannot be read.";
 
 #[derive(Parser)]
 #[command(
@@ -152,6 +160,7 @@ pub(super) enum Cmd {
         form: Option<Form>,
     },
     /// Run a command, timed: say how long it should take, run it, keep how long it took
+    #[command(long_about = RUN_HELP)]
     Run {
         /// What kind of run this is (`ci`, `test`, `deploy`); without one, the command is its own kind
         kind: Option<String>,
@@ -194,7 +203,8 @@ pub(super) enum Cmd {
         )]
         command: Vec<String>,
     },
-    /// The queue: what is running and waiting through it, and the machine's load and free disk
+    /// The queue: what is running and waiting through it, and the machine's load and free disk;
+    /// and runs held for later, for a window
     Queue {
         #[command(subcommand)]
         cmd: Option<QueueCmd>,
@@ -202,15 +212,16 @@ pub(super) enum Cmd {
         #[arg(long, value_name = "NAME", global = true)]
         queue: Option<String>,
         /// As JSON: one object per queue; for `hold`, its number and its window's plan; for
-        /// `held`, the plans; for `show`, the run; for `mine` and `summary`, what they list
+        /// `held`, the plans; for `show`, the run; for `mine` and `summary`, what they list;
+        /// elsewhere it changes nothing
         #[arg(long, global = true)]
         json: bool,
     },
     /// Sleep until a run ends, reaches its estimate, or starts; say why it woke
     #[command(long_about = AWAIT_HELP)]
     Await {
-        /// A run: its id (or a unique beginning of it), or a kind going or waiting here; none,
-        /// the last run started here
+        /// A run: its id (or a unique beginning of it), a kind going or waiting here, or `#N`, a
+        /// run held for later; none, the last run started here
         #[arg(value_name = "RUN")]
         runs: Vec<String>,
         /// When to wake: at the run's estimated end, or sooner if it ends (estimate); only at
@@ -265,7 +276,8 @@ pub(super) enum Cmd {
         #[arg(long)]
         json: bool,
         /// Say how it was made: the rung of the ladder, the gate's scores, the neighbours used
-        /// (when each ran, how long it took, how far it is and why)
+        /// (when each ran, how long it took, how far it is and why), and what it rests on: the
+        /// asked run's own runs, or borrowed ones (the newest five)
         #[arg(long, conflicts_with = "bare")]
         explain: bool,
         #[command(flatten)]
@@ -837,7 +849,7 @@ pub enum QueueCmd {
         /// Its number (`3` or `#3`, as `lt queue held` shows it)
         id: String,
     },
-    /// Take a held run out before it runs
+    /// Take a held run out before it runs; with --running, stop one that is going
     Cancel {
         /// Its number (`3` or `#3`)
         id: String,
