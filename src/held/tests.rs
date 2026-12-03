@@ -300,6 +300,7 @@ fn a_claim_in_the_way_refuses_another() {
         t: 0.0,
         by: "hand".into(),
         attempt: None,
+        log_from: None,
     };
     assert!(super::drain::take_claim(d.path(), 1, &claim(1)).unwrap());
     let first = std::fs::read_to_string(d.path().join("held/1/claim.json")).unwrap();

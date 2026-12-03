@@ -1068,6 +1068,114 @@ fn the_plans_class_is_the_one_the_start_waits_in() {
     assert_eq!(run["class"], row["class"], "{run}");
 }
 
+/// `lt queue log N` of a run whose latest attempt was started by hand (which keeps no output
+/// where the drain keeps it) prints the last attempt a drain kept, and says that the later one
+/// was started by hand, never "of N".
+#[test]
+fn queue_log_says_a_later_attempt_was_started_by_hand() {
+    let p = project(NIGHT);
+    hold(
+        &p,
+        "x",
+        "echo drained $(cat tries 2>/dev/null || echo 0); echo 1 > tries; false",
+    );
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 1, "{}{}", o.stdout, o.stderr);
+    p.ok(&["queue", "retry", "1"]);
+    let o = at(&p, IN_NIGHT, &["run", "--held-run", "1"]);
+    assert_eq!(o.code, 1, "{}{}", o.stdout, o.stderr);
+    let o = p.run(&["queue", "log", "1"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(o.stdout.contains("drained 0"), "{}", o.stdout);
+    assert!(
+        o.stderr.contains(
+            "attempt 1, the last a drain kept (attempt 2 was started by hand: its output went where it was started)"
+        ),
+        "{}",
+        o.stderr
+    );
+    assert!(!o.stderr.contains(" of 2"), "{}", o.stderr);
+}
+
+/// `lt queue log N` prints the last attempt's output alone, and says which where there are
+/// more; `--attempt K` one attempt's, `--all` each, headed by its number; an attempt not kept is
+/// refused, naming those that are. A log kept before attempts were told apart (no `log_from` on
+/// its claims) is printed whole, and that is said.
+#[test]
+fn queue_log_prints_an_attempt_at_a_time() {
+    let p = project(NIGHT);
+    hold(
+        &p,
+        "x",
+        "echo try $(cat tries 2>/dev/null || echo 0); echo 1 > tries; test -e ok",
+    );
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 1, "{}{}", o.stdout, o.stderr);
+    p.ok(&["queue", "retry", "1"]);
+    p.write("ok", "");
+    let o = at(&p, IN_NIGHT, &["queue", "drain"]);
+    assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    let o = p.run(&["queue", "log", "1"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stdout.contains("try 1") && !o.stdout.contains("try 0"),
+        "{}",
+        o.stdout
+    );
+    assert!(o.stderr.contains("attempt 2 of 2"), "{}", o.stderr);
+    let o = p.run(&["queue", "log", "1", "--attempt", "1"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stdout.contains("try 0") && !o.stdout.contains("try 1"),
+        "{}",
+        o.stdout
+    );
+    let all = p.ok(&["queue", "log", "1", "--all"]);
+    let at_of = |w: &str| all.find(w).unwrap_or_else(|| panic!("{w}: {all}"));
+    assert!(at_of("--- attempt 1") < at_of("try 0"), "{all}");
+    assert!(at_of("try 0") < at_of("--- attempt 2"), "{all}");
+    assert!(at_of("--- attempt 2") < at_of("try 1"), "{all}");
+    let o = p.run(&["queue", "log", "1", "--attempt", "3"], None);
+    assert_eq!(o.code, 2, "{}", o.stdout);
+    assert!(o.stderr.contains("attempts kept: 1, 2"), "{}", o.stderr);
+    // Attempt 1 as an earlier lt kept it, attempt 2 told apart: `--attempt 1` points to `--all`.
+    let one = p.state_dir().join("held/1/claims/1.json");
+    let mut v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&one).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("log_from");
+    std::fs::write(&one, v.to_string()).unwrap();
+    let o = p.run(&["queue", "log", "1", "--attempt", "1"], None);
+    assert_eq!(o.code, 2, "{}", o.stdout);
+    assert!(
+        o.stderr.contains("kept before lt 1.1.1") && o.stderr.contains("--all"),
+        "{}",
+        o.stderr
+    );
+    // As an earlier lt kept it: no `log_from` on any claim.
+    let dir = p.state_dir().join("held/1");
+    let mut files = vec![dir.join("claim.json")];
+    files.extend(
+        std::fs::read_dir(dir.join("claims"))
+            .unwrap()
+            .flatten()
+            .map(|f| f.path()),
+    );
+    for f in files.into_iter().filter(|f| f.exists()) {
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("log_from");
+        std::fs::write(&f, v.to_string()).unwrap();
+    }
+    let o = p.run(&["queue", "log", "1"], None);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stdout.contains("try 0") && o.stdout.contains("try 1"),
+        "{}",
+        o.stdout
+    );
+    assert!(o.stderr.contains("not told apart"), "{}", o.stderr);
+}
+
 /// A drain that reaches `until` with runs left writes each its `left` (`why: "until"`) once,
 /// as a drain called between openings does.
 #[test]

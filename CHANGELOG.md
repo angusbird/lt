@@ -21,6 +21,13 @@ keeps are what a version number promises.
   class each held run would wait in when its turn comes (`class` and `class_why` in `--json`),
   and warns of a run that no class names: it would wait in the class `default`, under no class's
   limits. `docs/queue/held.md` says so.
+- **`lt queue log N` prints less by default:** a held run's last attempt's output, where it
+  printed every attempt's together (the waiting lines of attempts that left the queue unrun
+  among them), and says which attempt it is where there are more. `--attempt K` prints one
+  attempt's, `--all` each, headed by its number. Each claim a drain makes keeps where its
+  attempt's output begins (`log_from`); a log kept by lt 1.1.0 is printed whole, as before, and
+  that is said. A script that read the whole log reads it with `--all`, which heads each attempt
+  with a line of its own.
 
 ## [1.1.0] - 2026-12-02
 

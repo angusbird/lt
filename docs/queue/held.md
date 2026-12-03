@@ -318,8 +318,16 @@ project's file not allowed sets it for nothing until `lt allow` ([trust](../trus
   is left alone while the command's process group still runs, then ended as lost, once, and
   never started again: it may have run. One claimed on another host (your state on a shared
   home) is left alone, and said so; if its starter there died, `cancel` on that host clears it.
-- **Its output** is kept in `held/N/log` (`lt queue log N`). A run started by hand writes its
-  output where it was started; `log` says when it was started and by which process.
+- **Its output** is kept in `held/N/log`, each attempt's after the last (a drain's run: one
+  started by hand writes its output where it was started, and `log` says when it was started
+  and by which process). `lt queue log N` prints the last attempt's, and says which it is where
+  there are more; `--attempt K` prints one attempt's, and `--all` each, headed by its number
+  and when it was claimed. Each attempt's claim keeps where its output begins (`log_from`), so
+  an attempt's lines begin at its claim: what its starter said before (a refusal to claim, a
+  configuration key held back) ends the attempt before. "Attempt 2 of 3" counts the run's
+  attempts; one started by hand keeps no output here, and `log` says so where it is the latest.
+  An attempt kept before lt 1.1.1 has no `log_from`: a log kept wholly before is printed whole,
+  which `log` says, and one kept partly before shows its older lines first under `--all`.
 - **A later lt's runs** (a later version of `run.json`'s format, or an event this lt does not
   know) are never started; the drain names them. `lt queue cancel N --force` sets such a run
   aside, so it no longer counts as held.

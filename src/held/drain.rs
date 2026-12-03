@@ -71,6 +71,11 @@ pub struct Claim {
     /// will be set aside as). None in a claim made before attempts were numbered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<u64>,
+    /// Where this attempt's output begins in `held/N/log`: the log's length when a drain's
+    /// starter made the claim (a drain sends the run's output there). None for a start by hand,
+    /// whose output is not kept, and in a claim made before lt 1.1.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_from: Option<u64>,
 }
 
 impl Claim {
@@ -273,6 +278,11 @@ fn claim(c: &Config, state: &Path, n: u64, by: &str) -> Result<(Entry, Option<u6
         t: clock.epoch(),
         by: by.to_string(),
         attempt: Some(k),
+        log_from: by
+            .starts_with("drain:")
+            .then(|| std::fs::metadata(run_dir(state, n).ok()?.join(LOG)).ok())
+            .flatten()
+            .map(|m| m.len()),
     };
     // Two guards, each covering the other: the lock over the read and the claim (which alone
     // orders a claim against a cancel), and the claim made without replacing (which alone keeps
@@ -643,17 +653,18 @@ fn leave_for_good(
     ))
 }
 
-/// `lt queue log N`: a held run's output, as its drain kept it.
-pub fn cmd_log(c: &Config, id: &str) -> Result<()> {
+/// `lt queue log N`: a held run's output as its drain kept it (`held/N/log`), one attempt at a
+/// time: the last by default (and which it is, on standard error, where there are more),
+/// `--attempt K` one, `--all` each headed by its number. Each attempt's output begins where its
+/// claim says (`log_from`) and ends where the next kept one begins. A log whose claims say no
+/// beginning (kept before lt 1.1.1) is printed whole, and that is said where it holds more than
+/// one attempt.
+pub fn cmd_log(c: &Config, id: &str, attempt: Option<u64>, all: bool) -> Result<()> {
+    use std::io::Write;
     let n = super::id_of(id)?;
-    let path = run_dir(&c.state_dir, n)?.join(LOG);
-    match std::fs::read(&path) {
-        Ok(b) => {
-            use std::io::Write;
-            let _ = std::io::stdout().write_all(&b);
-            Ok(())
-        }
-        Err(_) => match claim_of(&c.state_dir, n) {
+    let dir = run_dir(&c.state_dir, n)?;
+    let Ok(bytes) = std::fs::read(dir.join(LOG)) else {
+        match claim_of(&c.state_dir, n) {
             Some(cl) if cl.by == "hand" => bail!(
                 "#{n} was started by hand at {} (pid {}): its output went where it was started, and is not kept",
                 c.clock()?.show(cl.t, Some(Form::Datetime)),
@@ -662,8 +673,102 @@ pub fn cmd_log(c: &Config, id: &str) -> Result<()> {
             _ => bail!(
                 "#{n} has no output kept: a drain keeps a run's output; one started by hand writes it where it was started"
             ),
-        },
+        }
+    };
+    let claims = claims_of(&dir);
+    // Each kept attempt's number, where its output begins, and when it was claimed.
+    let kept: Vec<(u64, usize, f64)> = claims
+        .iter()
+        .filter_map(|cl| Some((cl.attempt?, usize::try_from(cl.log_from?).ok()?, cl.t)))
+        .filter(|(_, from, _)| *from <= bytes.len())
+        .collect();
+    let out = &mut std::io::stdout();
+    if kept.is_empty() {
+        if attempt.is_some() {
+            bail!(
+                "#{n}'s log was kept before lt 1.1.1, which did not tell its attempts apart: `lt queue log {n}` prints it whole"
+            );
+        }
+        if claims.len() > 1 {
+            eprintln!(
+                "lt: #{n}'s log was kept before lt 1.1.1: its {} attempts are not told apart, and all of it follows",
+                claims.len()
+            );
+        }
+        let _ = out.write_all(&bytes);
+        return Ok(());
     }
+    let range = |i: usize| {
+        let end = kept.get(i + 1).map_or(bytes.len(), |next| next.1);
+        &bytes[kept[i].1..end.max(kept[i].1)]
+    };
+    let clock = c.clock()?;
+    if all {
+        if kept[0].1 > 0 {
+            let _ = writeln!(out, "--- before attempts were told apart");
+            let _ = out.write_all(&bytes[..kept[0].1]);
+        }
+        for (i, (k, _, t)) in kept.iter().enumerate() {
+            let _ = writeln!(out, "--- attempt {k}, claimed {}", clock.show(*t, None));
+            let _ = out.write_all(range(i));
+        }
+        return Ok(());
+    }
+    let i = match attempt {
+        None => kept.len() - 1,
+        Some(k) => kept.iter().position(|(a, _, _)| *a == k).ok_or_else(|| {
+            // An attempt kept before lt 1.1.1 is in the log, before the first told apart.
+            if k < kept[0].0 && kept[0].1 > 0 {
+                return Error(format!(
+                    "#{n}'s attempt {k} was kept before lt 1.1.1, which did not tell attempts apart: `lt queue log {n} --all` shows it first, before attempt {}",
+                    kept[0].0
+                ));
+            }
+            Error(format!(
+                "#{n} has no output kept of attempt {k}: attempts kept: {}",
+                kept.iter()
+                    .map(|(a, _, _)| a.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        })?,
+    };
+    // How many attempts the run has, by its claims: those started by hand keep no output.
+    let latest = claims.iter().filter_map(|cl| cl.attempt).max().unwrap_or(0);
+    if attempt.is_none() && (kept.len() > 1 || latest > kept[i].0) {
+        let of = if latest > kept[i].0 {
+            format!(
+                ", the last a drain kept (attempt {latest} was started by hand: its output went where it was started)"
+            )
+        } else {
+            format!(" of {latest}")
+        };
+        eprintln!(
+            "lt: #{n}'s attempt {}{of} (`--attempt K` for another, `--all` for every one)",
+            kept[i].0
+        );
+    }
+    let _ = out.write_all(range(i));
+    Ok(())
+}
+
+/// A run's claims, the one in place and those set aside, in the order of their attempts (one
+/// with no number first).
+fn claims_of(dir: &Path) -> Vec<Claim> {
+    let read = |p: PathBuf| {
+        std::fs::read(p)
+            .ok()
+            .and_then(|t| serde_json::from_slice::<Claim>(&t).ok())
+    };
+    let mut out: Vec<Claim> = std::fs::read_dir(dir.join("claims"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|f| read(f.path()))
+        .collect();
+    out.extend(read(dir.join(CLAIM)));
+    out.sort_by_key(|c| c.attempt);
+    out
 }
 
 /// A project file allowed and changed since: no agreement to drain under.

@@ -548,9 +548,9 @@ fn dispatch(cmd: Cmd) -> Result<i32> {
                     crate::held::commands::cmd_notes(&c, id.as_deref(), template)?;
                 }
                 #[cfg(feature = "held")]
-                QueueCmd::Log { id } => {
+                QueueCmd::Log { id, attempt, all } => {
                     let c = config::load(true)?;
-                    crate::held::drain::cmd_log(&c, &id)?;
+                    crate::held::drain::cmd_log(&c, &id, attempt, all)?;
                 }
                 #[cfg(feature = "held")]
                 QueueCmd::Report { id, file, by } => {

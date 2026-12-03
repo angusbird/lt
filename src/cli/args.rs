@@ -893,10 +893,16 @@ pub enum QueueCmd {
         #[arg(long, conflicts_with = "id")]
         template: bool,
     },
-    /// A held run's output, as its drain kept it
+    /// A held run's output, as its drain kept it: its last attempt's, unless asked
     Log {
         /// Its number (`3` or `#3`)
         id: String,
+        /// This attempt's output (from 1)
+        #[arg(long, value_name = "K")]
+        attempt: Option<u64>,
+        /// Every attempt's output, each headed by its number
+        #[arg(long, conflicts_with = "attempt")]
+        all: bool,
     },
     /// Keep the watcher's account of a held run that is over (FILE: UTF-8 text, at most
     /// 256 KiB; one a run, replaced whole by a later one), or, with no FILE, print the one kept
