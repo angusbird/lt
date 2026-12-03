@@ -2697,6 +2697,26 @@ fn stop_waiter(file: &std::path::Path, w: Child) -> Out {
     finish(w)
 }
 
+/// Waits until no drain of this checkout is going: each window's drain (`held/drain/W.pid`)
+/// has exited. A run's trace says its command has ended, not that its drain has: a drain reads
+/// its list again before each start, so a run held while it still goes is its to start.
+fn drains_ended(p: &Project) {
+    let dir = p.state_dir().join("held/drain");
+    until("the drains ended", || {
+        std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .all(|e| {
+                e.path().extension().is_none_or(|x| x != "pid")
+                    || std::fs::read_to_string(e.path())
+                        .ok()
+                        .and_then(|t| t.trim().parse::<u32>().ok())
+                        .is_none_or(|pid| linear_time::fsutil::process_started(pid).is_none())
+            })
+    });
+}
+
 fn ended(dir: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(dir.join("trace"))
         .unwrap_or_default()
@@ -2722,6 +2742,7 @@ fn wait_drains_each_window_at_its_opening_whatever_was_held_while_it_slept() {
     assert!(trace(&p).is_empty(), "nothing before its opening");
     set_clock(&p, IN_NIGHT);
     until("x and y", || ended(&p.path()).len() == 2);
+    drains_ended(&p);
     after_looks(&file, 3);
     set_clock(&p, "2031-03-05T00:20:00Z");
     hold_at(&p, None, "2031-03-05T00:20:00Z", &traced("z"), &[]);
@@ -2982,6 +3003,7 @@ fn wait_reads_a_readers_words_as_they_come_and_stops_one_that_says_too_much() {
     until("x", || ended(&p.path()).len() == 1);
     let o = stop_waiter(&file, w);
     assert_eq!(o.code, 0, "{}{}", o.stdout, o.stderr);
+    drains_ended(&p);
     hold_at(&p, None, IN_NIGHT, &traced("y"), &[]);
     let file = p.path().join("wait-2");
     let w = waiter(
