@@ -494,13 +494,17 @@ fn hold(p: &Project, class: &str) -> Child {
     child
 }
 
-/// The tickets in the queue that are not the holder's.
+/// The tickets in the queue that are not the holder's. Only a ticket's own file is read
+/// (`*.json`, as lt reads them): it is written beside, under a temporary name, and synced to disk
+/// before it takes its name, and until then it is no ticket `lt await` can find.
 fn waiting(p: &Project) -> Vec<serde_json::Value> {
     let Ok(rd) = std::fs::read_dir(queue_dir(p)) else {
         return vec![];
     };
     rd.flatten()
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .map(|e| e.path())
+        .filter(|f| f.extension().is_some_and(|x| x == "json"))
+        .filter_map(|f| std::fs::read_to_string(f).ok())
         .filter_map(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .filter(|t| t["label"] != "holder")
         .collect()
